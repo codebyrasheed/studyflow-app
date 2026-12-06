@@ -13081,6 +13081,18 @@ const _pdfStorageChannel = MethodChannel('studyflow/pdf_storage');
 const _pdfStorageEvents = EventChannel('studyflow/pdf_storage_changes');
 const _incomingPdfEvents = EventChannel('studyflow/incoming_pdfs');
 
+Future<void> _updatePdfCacheLease(LibDoc document, String method) async {
+  if (!Platform.isAndroid || document.uri == null) return;
+  try {
+    await _pdfStorageChannel.invokeMethod<bool>(method, {
+      'uri': document.uri,
+      'modified': document.modified,
+    });
+  } catch (_) {
+    // Cache cleanup is best-effort; a failed lease must not block PDF reading.
+  }
+}
+
 /// One PDF in the local index. Legacy entries remain filesystem paths; newer
 /// Android entries may use a persisted content URI and a canonical path key.
 class LibDoc {
@@ -13377,6 +13389,7 @@ Future<int> _scanPdfLibrary() async {
 }
 
 Future<int?> pdfPageCount(LibDoc document) async {
+  await _updatePdfCacheLease(document, 'retainPdfCache');
   try {
     final d = document.uri == null
         ? await PdfDocument.openFile(document.path)
@@ -13386,6 +13399,8 @@ Future<int?> pdfPageCount(LibDoc document) async {
     return n;
   } catch (_) {
     return null;
+  } finally {
+    await _updatePdfCacheLease(document, 'releasePdfCache');
   }
 }
 
@@ -14223,6 +14238,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(_updatePdfCacheLease(widget.doc, 'retainPdfCache'));
     _lastHoriz = store.pdfHoriz;
     WakelockPlus.toggle(enable: store.pdfKeepOn);
   }
@@ -14231,6 +14247,7 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   void dispose() {
     _saveT?.cancel();
     _snapT?.cancel();
+    unawaited(_updatePdfCacheLease(widget.doc, 'releasePdfCache'));
     if (_ready) store.setPdfPage(widget.doc, _page);
     WakelockPlus.disable();
     _searcher?.removeListener(_onSearch);

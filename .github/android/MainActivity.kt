@@ -42,6 +42,8 @@ class MainActivity : FlutterActivity() {
     private var pendingFolderResult: MethodChannel.Result? = null
     private var eventSink: EventChannel.EventSink? = null
     private val pdfObservers = mutableListOf<ContentObserver>()
+    // Accessed only on the serialized storage worker.
+    private val pdfCacheLeaseCounts = HashMap<String, Int>()
     private val incomingPdfLock = Any()
     private val pendingIncomingPdfs = ArrayList<Map<String, Any?>>()
     private var incomingPdfEventSink: EventChannel.EventSink? = null
@@ -77,6 +79,18 @@ class MainActivity : FlutterActivity() {
                     "scanMediaStore" -> runWorker(result) { scanMediaStore() }
                     "scanSelectedFolders" -> runWorker(result) { scanSelectedFolders() }
                     "consumePendingIncomingPdfs" -> result.success(takePendingIncomingPdfs())
+                    "retainPdfCache" -> {
+                        val uri = call.argument<String>("uri")
+                        val modified = call.argument<Number>("modified")?.toLong() ?: 0L
+                        if (uri == null) result.error("invalid_uri", "PDF URI is missing.", null)
+                        else runWorker(result) { retainPdfCache(uri, modified) }
+                    }
+                    "releasePdfCache" -> {
+                        val uri = call.argument<String>("uri")
+                        val modified = call.argument<Number>("modified")?.toLong() ?: 0L
+                        if (uri == null) result.error("invalid_uri", "PDF URI is missing.", null)
+                        else runWorker(result) { releasePdfCache(uri, modified) }
+                    }
                     "readPdfRange" -> {
                         val uri = call.argument<String>("uri")
                         val position = call.argument<Number>("position")?.toLong()
@@ -655,7 +669,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun cachePdfForRandomAccess(uri: Uri, expectedSize: Long, modified: Long): File {
-        val key = sha256("$uri:$modified")
+        val key = pdfCacheKey(uri.toString(), modified)
         val directory = File(cacheDir, "pdf-reader")
         if (!directory.exists() && !directory.mkdirs()) throw IOException("Couldn't create the PDF cache.")
         val destination = File(directory, "$key.pdf")
@@ -667,6 +681,36 @@ class MainActivity : FlutterActivity() {
         if (destination.exists()) destination.delete()
         if (!temporary.renameTo(destination)) throw IOException("Couldn't prepare the PDF for reading.")
         return destination
+    }
+
+    private fun pdfCacheKey(value: String, modified: Long): String =
+        sha256("$value:$modified")
+
+    private fun retainPdfCache(value: String, modified: Long): Boolean {
+        val key = pdfCacheKey(value, modified)
+        pdfCacheLeaseCounts[key] = (pdfCacheLeaseCounts[key] ?: 0) + 1
+        return true
+    }
+
+    private fun releasePdfCache(value: String, modified: Long): Boolean {
+        val key = pdfCacheKey(value, modified)
+        val count = pdfCacheLeaseCounts[key] ?: return false
+        if (count > 1) {
+            pdfCacheLeaseCounts[key] = count - 1
+            return true
+        }
+        pdfCacheLeaseCounts.remove(key)
+        val directory = File(cacheDir, "pdf-reader")
+        for (file in listOf(File(directory, "$key.pdf"), File(directory, "$key.tmp"))) {
+            try {
+                if (file.exists() && !file.delete()) {
+                    Log.i(TAG, "Couldn't remove a released temporary PDF cache file")
+                }
+            } catch (error: Exception) {
+                Log.i(TAG, "Couldn't remove a released temporary PDF cache file", error)
+            }
+        }
+        return true
     }
 
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
