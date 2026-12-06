@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show File, Directory, FileSystemEntity, FileSystemException;
+import 'dart:io'
+    show File, Directory, FileSystemEntity, FileSystemException, Platform;
 import 'dart:isolate' show Isolate;
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -426,6 +427,7 @@ class Store extends ChangeNotifier {
   String profileEmail = '';
   List<LibDoc> pdfs = [];
   int pdfScanAt = 0;
+  final Map<String, Map<String, int>> _pdfSavedMeta = {};
   String pdfSort = 'modNew';
   String pdfBg = 'white'; // white | sepia | blue | black
   double pdfBright = 1.0;
@@ -517,12 +519,29 @@ class Store extends ChangeNotifier {
         final pm = _p!.getString('pdfMeta');
         if (pm != null) {
           final meta = Map<String, dynamic>.from(jsonDecode(pm) as Map);
+          for (final entry in meta.entries) {
+            if (entry.value is Map) {
+              final values = Map<String, dynamic>.from(entry.value as Map);
+              final saved = <String, int>{
+                'f': (values['f'] as num?)?.toInt() ?? 0,
+                'l': (values['l'] as num?)?.toInt() ?? 0,
+                'c': (values['c'] as num?)?.toInt() ?? 0,
+              };
+              if (values['s'] is num) saved['s'] = (values['s'] as num).toInt();
+              if (values['m'] is num) saved['m'] = (values['m'] as num).toInt();
+              _pdfSavedMeta[entry.key] = saved;
+            }
+          }
           for (final d in pdfs) {
-            final m = meta[d.path];
-            if (m is Map) {
+            final m = _pdfSavedMeta[d.metadataKey] ??
+                _pdfSavedMeta[d.id] ??
+                _pdfSavedMeta[d.path];
+            if (m != null) {
               d.fav = m['f'] == 1;
-              d.lastPage = (m['l'] ?? 0) as int;
-              d.pageCount = (m['c'] ?? 0) as int;
+              d.lastPage = m['l'] ?? 0;
+              d.pageCount = m['c'] ?? 0;
+              m['s'] ??= d.size;
+              m['m'] ??= d.modified;
             }
           }
         }
@@ -869,13 +888,16 @@ class Store extends ChangeNotifier {
   }
 
   void savePdfMeta({bool notify = true}) {
-    final meta = <String, Map<String, int>>{};
     for (final d in pdfs) {
-      if (d.fav || d.lastPage > 0 || d.pageCount > 0) {
-        meta[d.path] = {'f': d.fav ? 1 : 0, 'l': d.lastPage, 'c': d.pageCount};
-      }
+      _pdfSavedMeta[d.metadataKey ?? d.id] = {
+        'f': d.fav ? 1 : 0,
+        'l': d.lastPage,
+        'c': d.pageCount,
+        's': d.size,
+        'm': d.modified,
+      };
     }
-    _p?.setString('pdfMeta', jsonEncode(meta));
+    _p?.setString('pdfMeta', jsonEncode(_pdfSavedMeta));
     if (notify) notifyListeners();
   }
 
@@ -884,6 +906,72 @@ class Store extends ChangeNotifier {
     pdfScanAt = DateTime.now().millisecondsSinceEpoch;
     savePdfMeta(notify: false);
     savePdfIndex();
+  }
+
+  LibDoc registerIncomingPdf(LibDoc incoming) {
+    bool matches(LibDoc current) {
+      if (current.id == incoming.id || current.path == incoming.path) {
+        return true;
+      }
+      if (incoming.uri != null && current.uri == incoming.uri) return true;
+      final key = incoming.canonicalPath;
+      return key != null &&
+          (current.canonicalPath == key || current.path == key);
+    }
+
+    final previous = pdfs.where(matches).toList();
+    if (previous.isNotEmpty) {
+      final existing = previous.first;
+      final sameVersion = (incoming.size <= 0 ||
+              existing.size <= 0 ||
+              incoming.size == existing.size) &&
+          (incoming.modified <= 0 ||
+              existing.modified <= 0 ||
+              incoming.modified == existing.modified);
+      if (sameVersion) {
+        incoming.metadataKey = existing.metadataKey ?? existing.id;
+        incoming.fav = existing.fav;
+        incoming.lastPage = existing.lastPage;
+        incoming.pageCount = existing.pageCount;
+      } else {
+        incoming.metadataKey =
+            '${incoming.id}::${incoming.size}::${incoming.modified}';
+      }
+    } else {
+      String? savedKey;
+      Map<String, int>? saved;
+      for (final key in [incoming.id, incoming.canonicalPath, incoming.path]) {
+        if (key != null && _pdfSavedMeta.containsKey(key)) {
+          savedKey = key;
+          saved = _pdfSavedMeta[key];
+          break;
+        }
+      }
+      final sameVersion = saved != null &&
+          (incoming.size <= 0 ||
+              saved['s'] == null ||
+              incoming.size == saved['s']) &&
+          (incoming.modified <= 0 ||
+              saved['m'] == null ||
+              incoming.modified == saved['m']);
+      if (sameVersion) {
+        incoming.metadataKey = savedKey;
+        incoming.fav = saved['f'] == 1;
+        incoming.lastPage = saved['l'] ?? 0;
+        incoming.pageCount = saved['c'] ?? 0;
+      } else if (saved != null) {
+        incoming.metadataKey =
+            '${incoming.id}::${incoming.size}::${incoming.modified}';
+      } else {
+        incoming.metadataKey = incoming.id;
+      }
+    }
+
+    pdfs.removeWhere(matches);
+    pdfs.add(incoming);
+    savePdfMeta(notify: false);
+    savePdfIndex();
+    return incoming;
   }
 
   /// Drops entries whose file no longer exists. Cheap: one stat per entry.
@@ -897,7 +985,7 @@ class Store extends ChangeNotifier {
   }
 
   void removePdf(String path) {
-    pdfs.removeWhere((d) => d.path == path);
+    pdfs.removeWhere((d) => d.path == path || d.id == path || d.uri == path);
     savePdfMeta(notify: false);
     savePdfIndex();
   }
@@ -909,6 +997,23 @@ class Store extends ChangeNotifier {
 
   void renamePdf(LibDoc d, String newPath) {
     d.path = newPath;
+    d.canonicalPath = d.uri == null ? newPath : d.canonicalPath;
+    d.displayName ??= newPath.split('/').last;
+    d.metadataKey = d.id;
+    savePdfMeta(notify: false);
+    savePdfIndex();
+  }
+
+  void renamePdfUri(LibDoc d, String newUri, String newName) {
+    d.path = newUri;
+    d.uri = newUri;
+    d.displayName = newName;
+    final currentPath = d.canonicalPath;
+    if (currentPath != null) {
+      d.canonicalPath =
+          '${currentPath.substring(0, currentPath.lastIndexOf('/') + 1)}$newName';
+    }
+    d.metadataKey = d.id;
     savePdfMeta(notify: false);
     savePdfIndex();
   }
@@ -1123,10 +1228,128 @@ class StudyFlowApp extends StatelessWidget {
         themeMode: store.mode,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
-        home: const Shell(),
+        home: _IncomingPdfHost(child: const Shell()),
       ),
     );
   }
+}
+
+class _IncomingPdfHost extends StatefulWidget {
+  final Widget child;
+  const _IncomingPdfHost({required this.child});
+
+  @override
+  State<_IncomingPdfHost> createState() => _IncomingPdfHostState();
+}
+
+class _IncomingPdfHostState extends State<_IncomingPdfHost> {
+  StreamSubscription<dynamic>? _subscription;
+  final List<Map<String, dynamic>> _queue = [];
+  final Set<String> _seenRequestIds = {};
+  bool _pendingLoaded = false, _processing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Platform.isAndroid) {
+      _pendingLoaded = true;
+      return;
+    }
+    _subscription = _incomingPdfEvents.receiveBroadcastStream().listen(
+      _acceptIncoming,
+      onError: (_) {},
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_loadPendingIncoming());
+    });
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _acceptIncoming(dynamic value) {
+    if (value is! Map) return;
+    late final Map<String, dynamic> message;
+    try {
+      message = Map<String, dynamic>.from(value);
+    } catch (_) {
+      return;
+    }
+    final requestId = message['requestId']?.toString();
+    if (requestId == null ||
+        requestId.isEmpty ||
+        !_seenRequestIds.add(requestId)) {
+      return;
+    }
+    if (_seenRequestIds.length > 128) {
+      _seenRequestIds.remove(_seenRequestIds.first);
+    }
+    _queue.add(message);
+    if (_pendingLoaded) unawaited(_processQueue());
+  }
+
+  Future<void> _loadPendingIncoming() async {
+    try {
+      final messages = await _pdfStorageChannel
+              .invokeListMethod<Object?>('consumePendingIncomingPdfs') ??
+          const <Object?>[];
+      for (final value in messages) {
+        _acceptIncoming(value);
+      }
+    } catch (_) {
+      // Keep the app usable if a non-Android test host has no native bridge.
+    }
+    if (!mounted) return;
+    _queue.sort((a, b) => ((a['sequence'] as num?)?.toInt() ?? 0).compareTo(
+          (b['sequence'] as num?)?.toInt() ?? 0,
+        ));
+    _pendingLoaded = true;
+    unawaited(_processQueue());
+  }
+
+  Future<void> _processQueue() async {
+    if (_processing || !_pendingLoaded) return;
+    _processing = true;
+    try {
+      while (mounted && _queue.isNotEmpty) {
+        _queue.sort((a, b) => ((a['sequence'] as num?)?.toInt() ?? 0).compareTo(
+              (b['sequence'] as num?)?.toInt() ?? 0,
+            ));
+        _openIncoming(_queue.removeAt(0));
+      }
+    } finally {
+      _processing = false;
+      if (mounted && _queue.isNotEmpty) unawaited(_processQueue());
+    }
+  }
+
+  void _openIncoming(Map<String, dynamic> message) {
+    if (message['error'] != null) {
+      pdfSnack(context, message['error'].toString());
+      return;
+    }
+    try {
+      final incoming = LibDoc.fromIncomingMessage(message);
+      if (incoming.uri == null && !File(incoming.path).existsSync()) {
+        throw const FormatException('The PDF is no longer available.');
+      }
+      final document = store.registerIncomingPdf(incoming);
+      unawaited(openScreen(
+        context,
+        PdfReaderPage(doc: document),
+        bypassDebounce: true,
+      ));
+    } catch (_) {
+      pdfSnack(context,
+          "Couldn't open this PDF. Check that the file is valid and accessible.");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 // ───────────────────────── glass widgets ─────────────────────────
@@ -6757,9 +6980,11 @@ DateTime? _lastPush;
 /// Pushes a screen with a fluid horizontal drift and fade: the new screen enters
 /// from the right and the one below drifts subtly left; going back plays the reverse.
 /// A rapid double-tap within 260 ms is ignored so a destination is never pushed twice.
-Future<void> openScreen(BuildContext context, Widget page) {
+Future<void> openScreen(BuildContext context, Widget page,
+    {bool bypassDebounce = false}) {
   final now = DateTime.now();
-  if (_lastPush != null &&
+  if (!bypassDebounce &&
+      _lastPush != null &&
       now.difference(_lastPush!) < const Duration(milliseconds: 260)) {
     return Future.value();
   }
@@ -12852,25 +13077,111 @@ class HabitTrackerPage extends StatelessWidget {
 
 // ───────────────────────── pdf reader ─────────────────────────
 const kPdfTool = Color(0xFFE5484D);
+const _pdfStorageChannel = MethodChannel('studyflow/pdf_storage');
+const _pdfStorageEvents = EventChannel('studyflow/pdf_storage_changes');
+const _incomingPdfEvents = EventChannel('studyflow/incoming_pdfs');
 
-/// One PDF in the local index. The file itself is never copied; only its path,
-/// size and modified time are indexed, plus a little per-file metadata.
+/// One PDF in the local index. Legacy entries remain filesystem paths; newer
+/// Android entries may use a persisted content URI and a canonical path key.
 class LibDoc {
   String path;
   int size, modified;
+  String? uri, displayName, canonicalPath;
+  String? metadataKey;
   bool fav;
   int lastPage, pageCount;
   LibDoc(this.path, this.size, this.modified,
-      {this.fav = false, this.lastPage = 0, this.pageCount = 0});
-  String get name => path.split('/').last;
+      {this.uri,
+      this.displayName,
+      this.canonicalPath,
+      this.metadataKey,
+      this.fav = false,
+      this.lastPage = 0,
+      this.pageCount = 0});
+  String get id => uri ?? canonicalPath ?? path;
+  String get identityKey => canonicalPath ?? uri ?? path;
+  bool get isUriBacked => uri != null;
+  String get name =>
+      displayName ??
+      (path.startsWith('content://')
+          ? Uri.parse(path).pathSegments.last
+          : path.split('/').last);
   String get title {
     final n = name;
     return n.toLowerCase().endsWith('.pdf') ? n.substring(0, n.length - 4) : n;
   }
 
-  Map<String, dynamic> toJson() => {'p': path, 's': size, 'm': modified};
-  factory LibDoc.fromJson(Map<String, dynamic> j) =>
-      LibDoc(j['p'], j['s'] ?? 0, j['m'] ?? 0);
+  Map<String, dynamic> toJson() => {
+        'p': path,
+        's': size,
+        'm': modified,
+        if (uri != null) 'u': uri,
+        if (displayName != null) 'n': displayName,
+        if (canonicalPath != null) 'k': canonicalPath,
+        if (metadataKey != null) 'x': metadataKey,
+      };
+  factory LibDoc.fromJson(Map<String, dynamic> j) => LibDoc(
+        j['p'] as String,
+        (j['s'] as num?)?.toInt() ?? 0,
+        (j['m'] as num?)?.toInt() ?? 0,
+        uri: j['u'] as String?,
+        displayName: j['n'] as String?,
+        canonicalPath: j['k'] as String?,
+        metadataKey: j['x'] as String?,
+      );
+
+  factory LibDoc.fromStorageRow(Map<String, dynamic> row) {
+    final uri = row['uri'] as String?;
+    final canonicalPath = row['canonicalPath'] as String?;
+    final path = uri ?? canonicalPath ?? '';
+    return LibDoc(
+      path,
+      (row['size'] as num?)?.toInt() ?? 0,
+      (row['modified'] as num?)?.toInt() ?? 0,
+      uri: uri,
+      displayName: row['name'] as String?,
+      canonicalPath: canonicalPath,
+    );
+  }
+
+  factory LibDoc.fromIncomingMessage(Map<String, dynamic> message) {
+    final rawUri = message['uri'];
+    if (rawUri is! String || rawUri.isEmpty) {
+      throw const FormatException('The incoming PDF has no URI.');
+    }
+    final parsed = Uri.tryParse(rawUri);
+    if (parsed == null) {
+      throw const FormatException('The incoming PDF URI is malformed.');
+    }
+    final size = (message['size'] as num?)?.toInt() ?? 0;
+    final modified = (message['modified'] as num?)?.toInt() ?? 0;
+    final name = message['name'] as String?;
+    final canonicalPath = message['canonicalPath'] as String?;
+    if (parsed.scheme == 'content' && parsed.hasAuthority) {
+      return LibDoc(
+        rawUri,
+        size,
+        modified,
+        uri: rawUri,
+        displayName: name,
+        canonicalPath: canonicalPath,
+      );
+    }
+    if (parsed.scheme == 'file') {
+      final path = message['path'] as String? ?? parsed.toFilePath();
+      if (!path.startsWith('/')) {
+        throw const FormatException('The incoming file path is invalid.');
+      }
+      return LibDoc(
+        path,
+        size,
+        modified,
+        displayName: name,
+        canonicalPath: canonicalPath ?? path,
+      );
+    }
+    throw const FormatException('Only local PDF documents can be opened.');
+  }
 }
 
 String fmtBytes(int b) {
@@ -12921,6 +13232,7 @@ List<List<Object>> scanForPdfs() {
 }
 
 Future<bool> hasPdfAccess() async {
+  if (!Platform.isAndroid) return Permission.storage.isGranted;
   if (await Permission.manageExternalStorage.isGranted) return true;
   return Permission.storage.isGranted;
 }
@@ -12928,54 +13240,220 @@ Future<bool> hasPdfAccess() async {
 /// Android 11+: opens the "All files access" screen. Android 10 and below:
 /// the normal storage permission dialog.
 Future<bool> requestPdfAccess() async {
+  if (!Platform.isAndroid)
+    return (await Permission.storage.request()).isGranted;
   final st = await Permission.manageExternalStorage.request();
   if (st.isGranted) return true;
   final legacy = await Permission.storage.request();
   return legacy.isGranted;
 }
 
-/// Rescans storage and merges the result into the index, keeping favourites and
-/// last-read pages (also for files that were moved or renamed outside the app).
-Future<int> scanPdfLibrary() async {
-  final found = await Isolate.run(scanForPdfs);
-  final old = {for (final d in store.pdfs) d.path: d};
-  final seen = <String>{};
-  final next = <LibDoc>[];
-  for (final r in found) {
-    final path = r[0] as String;
-    final prev = old[path];
-    seen.add(path);
-    next.add(LibDoc(path, r[1] as int, r[2] as int,
-        fav: prev?.fav ?? false,
-        lastPage: prev?.lastPage ?? 0,
-        pageCount: prev?.pageCount ?? 0));
+Future<List<LibDoc>> _readNativePdfRows(String method) async {
+  final rows = await _pdfStorageChannel.invokeListMethod<Object?>(method);
+  return [
+    for (final row in rows ?? const <Object?>[])
+      if (row is Map) LibDoc.fromStorageRow(Map<String, dynamic>.from(row)),
+  ];
+}
+
+Future<List<LibDoc>> _discoverPdfDocuments() async {
+  if (!Platform.isAndroid) {
+    final found = await Isolate.run(scanForPdfs);
+    return [
+      for (final row in found)
+        LibDoc(row[0] as String, row[1] as int, row[2] as int),
+    ];
   }
-  for (final lost in old.values
-      .where((d) => !seen.contains(d.path) && (d.fav || d.lastPage > 0))) {
-    for (final d in next) {
-      if (!d.fav &&
-          d.lastPage == 0 &&
-          d.size == lost.size &&
-          d.modified == lost.modified) {
-        d.fav = lost.fav;
-        d.lastPage = lost.lastPage;
-        d.pageCount = lost.pageCount;
-        break;
+
+  var mediaStoreSucceeded = false;
+  var foldersSucceeded = false;
+  final discovered = <LibDoc>[];
+  try {
+    discovered.addAll(await _readNativePdfRows('scanMediaStore'));
+    mediaStoreSucceeded = true;
+  } catch (_) {
+    // SAF folder results can still be used when MediaStore is restricted.
+  }
+  try {
+    discovered.addAll(await _readNativePdfRows('scanSelectedFolders'));
+    foldersSucceeded = true;
+  } catch (_) {
+    // Keep the accessible MediaStore results when a provider is unavailable.
+  }
+  if (!mediaStoreSucceeded && await hasPdfAccess()) {
+    final found = await Isolate.run(scanForPdfs);
+    discovered.addAll([
+      for (final row in found)
+        LibDoc(row[0] as String, row[1] as int, row[2] as int),
+    ]);
+  } else if (!mediaStoreSucceeded && !foldersSucceeded) {
+    throw StateError('Android PDF storage APIs are unavailable.');
+  }
+
+  final unique = <String, LibDoc>{};
+  for (final document in discovered) {
+    final key = document.identityKey;
+    if (key.isNotEmpty) unique.putIfAbsent(key, () => document);
+  }
+  return unique.values.toList();
+}
+
+Future<int>? _pdfScanInFlight;
+
+/// Queries the shared document index and only walks user-selected folders.
+/// The previous filesystem walk is retained as a permission-backed fallback.
+Future<int> scanPdfLibrary() {
+  final active = _pdfScanInFlight;
+  if (active != null) return active;
+  late final Future<int> task;
+  task = _scanPdfLibrary().whenComplete(() {
+    if (identical(_pdfScanInFlight, task)) _pdfScanInFlight = null;
+  });
+  _pdfScanInFlight = task;
+  return task;
+}
+
+Future<int> _scanPdfLibrary() async {
+  final found = await _discoverPdfDocuments();
+  final old = <String, LibDoc>{};
+  for (final document in store.pdfs) {
+    old[document.id] = document;
+    old[document.path] = document;
+    if (document.metadataKey != null) {
+      old[document.metadataKey!] = document;
+    }
+    if (document.uri != null) old[document.uri!] = document;
+    if (document.canonicalPath != null) {
+      old[document.canonicalPath!] = document;
+    }
+  }
+  for (final document in found) {
+    final previous = old[document.id] ??
+        (document.canonicalPath == null
+            ? null
+            : old[document.canonicalPath!]) ??
+        (document.uri == null ? null : old[document.uri!]) ??
+        old[document.path];
+    if (previous == null) {
+      final savedKey = store._pdfSavedMeta.containsKey(document.id)
+          ? document.id
+          : document.path;
+      final saved = store._pdfSavedMeta[savedKey];
+      if (saved != null &&
+          (document.size <= 0 ||
+              saved['s'] == null ||
+              saved['s'] == document.size) &&
+          (document.modified <= 0 ||
+              saved['m'] == null ||
+              saved['m'] == document.modified)) {
+        document.metadataKey = savedKey;
+        document.fav = saved['f'] == 1;
+        document.lastPage = saved['l'] ?? 0;
+        document.pageCount = saved['c'] ?? 0;
+      } else if (saved != null) {
+        document.metadataKey =
+            '${document.id}::${document.size}::${document.modified}';
+      }
+    } else {
+      final sameVersion = (document.size <= 0 ||
+              previous.size <= 0 ||
+              document.size == previous.size) &&
+          (document.modified <= 0 ||
+              previous.modified <= 0 ||
+              document.modified == previous.modified);
+      if (sameVersion) {
+        document.metadataKey = previous.metadataKey;
+        document.fav = previous.fav;
+        document.lastPage = previous.lastPage;
+        document.pageCount = previous.pageCount;
+      } else {
+        document.metadataKey =
+            '${document.id}::${document.size}::${document.modified}';
       }
     }
   }
-  store.setPdfIndex(next);
-  return next.length;
+  store.setPdfIndex(found);
+  return found.length;
 }
 
-Future<int?> pdfPageCount(String path) async {
+Future<int?> pdfPageCount(LibDoc document) async {
   try {
-    final d = await PdfDocument.openFile(path);
+    final d = document.uri == null
+        ? await PdfDocument.openFile(document.path)
+        : await _pdfDocumentRef(document).loadDocument((_, [__]) {});
     final n = d.pages.length;
     await d.dispose();
     return n;
   } catch (_) {
     return null;
+  }
+}
+
+PdfDocumentRef _pdfDocumentRef(LibDoc document,
+    {PdfPasswordProvider? passwordProvider}) {
+  final uri = document.uri;
+  if (uri == null) {
+    return PdfDocumentRefFile(document.path,
+        passwordProvider: passwordProvider);
+  }
+  return _StoragePdfDocumentRef(
+    uri,
+    document.size,
+    document.modified,
+    passwordProvider: passwordProvider,
+  );
+}
+
+class _StoragePdfDocumentRef extends PdfDocumentRef {
+  final String uri;
+  final int size, modified;
+  @override
+  final PdfPasswordProvider? passwordProvider;
+  @override
+  bool get firstAttemptByEmptyPassword => true;
+
+  _StoragePdfDocumentRef(this.uri, this.size, this.modified,
+      {this.passwordProvider})
+      : super(key: PdfDocumentRefKey(uri));
+
+  @override
+  Future<PdfDocument> loadDocument(
+      PdfDocumentLoaderProgressCallback progressCallback) async {
+    await pdfrxFlutterInitialize();
+    final actualSize = size > 0
+        ? size
+        : await _pdfStorageChannel.invokeMethod<int>(
+              'getPdfSize',
+              {'uri': uri, 'modified': modified},
+            ) ??
+            0;
+    if (actualSize <= 0) {
+      throw FileSystemException('The PDF size is unavailable.', uri);
+    }
+    return PdfDocument.openCustom(
+      read: (buffer, position, length) async {
+        final bytes = await _pdfStorageChannel.invokeMethod<Uint8List>(
+          'readPdfRange',
+          {
+            'uri': uri,
+            'position': position,
+            'length': length,
+            'fileSize': actualSize,
+            'modified': modified,
+          },
+        );
+        if (bytes == null) {
+          throw FileSystemException('The PDF is no longer accessible.', uri);
+        }
+        buffer.setRange(0, bytes.length, bytes);
+        return bytes.length;
+      },
+      fileSize: actualSize,
+      sourceName: uri,
+      passwordProvider: passwordProvider,
+      firstAttemptByEmptyPassword: firstAttemptByEmptyPassword,
+      useProgressiveLoading: true,
+    );
   }
 }
 
@@ -13028,20 +13506,31 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
     with WidgetsBindingObserver {
   bool? _perm; // null = checking
   bool _scanning = false;
+  bool _scanAgain = false;
   bool _favOnly = false;
   String _query = '';
   String? _note;
+  StreamSubscription<dynamic>? _storageEvents;
+  Timer? _storageRefreshTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (Platform.isAndroid) {
+      _storageEvents = _pdfStorageEvents.receiveBroadcastStream().listen(
+            (_) => _scheduleStorageRefresh(),
+            onError: (_) {},
+          );
+    }
     _check();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _storageRefreshTimer?.cancel();
+    _storageEvents?.cancel();
     super.dispose();
   }
 
@@ -13055,15 +13544,20 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
     final ok = await hasPdfAccess();
     if (!mounted) return;
     setState(() => _perm = ok);
-    if (!ok) return;
-    store.pruneMissingPdfs();
-    final stale = DateTime.now().millisecondsSinceEpoch - store.pdfScanAt >
-        12 * 3600 * 1000;
-    if (store.pdfs.isEmpty || stale) await _scan();
+    await _scan();
+  }
+
+  void _scheduleStorageRefresh() {
+    _storageRefreshTimer?.cancel();
+    _storageRefreshTimer = Timer(const Duration(milliseconds: 700), _scan);
   }
 
   Future<void> _scan() async {
-    if (_scanning) return;
+    if (_scanning) {
+      _scanAgain = true;
+      await scanPdfLibrary();
+      return;
+    }
     setState(() {
       _scanning = true;
       _note = null;
@@ -13073,23 +13567,197 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
     } catch (_) {
       _note = "Couldn't finish scanning your storage.";
     }
-    if (mounted) setState(() => _scanning = false);
+    if (mounted) {
+      setState(() => _scanning = false);
+      if (_scanAgain) {
+        _scanAgain = false;
+        unawaited(_scan());
+      }
+    }
   }
 
   Future<void> _ask() async {
     final ok = await requestPdfAccess();
     if (!mounted) return;
     setState(() => _perm = ok);
-    if (ok) {
-      store.pruneMissingPdfs();
-      await _scan();
+    if (ok) await _scan();
+  }
+
+  Future<List<Map<String, dynamic>>> _loadFolders() async {
+    final rows = await _pdfStorageChannel.invokeListMethod<Object?>(
+          'listPdfFolders',
+        ) ??
+        const <Object?>[];
+    return [
+      for (final row in rows)
+        if (row is Map) Map<String, dynamic>.from(row),
+    ];
+  }
+
+  Future<void> _manageFolders(BuildContext c) async {
+    if (!Platform.isAndroid) {
+      pdfSnack(c, 'Folder selection is available on Android.');
+      return;
     }
+    var folders = <Map<String, dynamic>>[];
+    try {
+      folders = await _loadFolders();
+    } catch (_) {
+      if (c.mounted) pdfSnack(c, "Couldn't load your selected folders.");
+      return;
+    }
+    if (!c.mounted) return;
+    await showModalBottomSheet<void>(
+      context: c,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          Future<void> reload() async {
+            try {
+              final next = await _loadFolders();
+              if (ctx.mounted) setModal(() => folders = next);
+            } catch (_) {
+              if (ctx.mounted) {
+                setModal(() => _note = "Couldn't load your selected folders.");
+              }
+            }
+          }
+
+          Future<void> addFolder() async {
+            try {
+              final picked = await _pdfStorageChannel
+                  .invokeMapMethod<String, Object?>('pickPdfFolder');
+              if (picked != null) {
+                await reload();
+                await _scan();
+              }
+            } catch (_) {
+              if (ctx.mounted)
+                pdfSnack(ctx, "Couldn't keep access to that folder.");
+            }
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+              child: Glass(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: onSurf(ctx).withOpacity(0.3),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                    Text('PDF folders',
+                        style: TextStyle(
+                            color: onSurf(ctx),
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Android can discover PDFs it exposes in shared storage. Choose folders to include other shared locations; private app storage remains unavailable.',
+                      style: TextStyle(
+                          color: onSurf(ctx).withOpacity(0.65), height: 1.35),
+                    ),
+                    const SizedBox(height: 10),
+                    if (folders.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Text('No folders selected yet.',
+                            style: TextStyle(
+                                color: onSurf(ctx).withOpacity(0.65))),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 250),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: folders.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1),
+                          itemBuilder: (_, index) {
+                            final folder = folders[index];
+                            final available = folder['available'] == true;
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                available
+                                    ? Icons.folder_rounded
+                                    : Icons.folder_off_rounded,
+                                color: available ? kAccent : kBad,
+                              ),
+                              title: Text(folder['name'] as String? ??
+                                  'Selected folder'),
+                              subtitle: Text(available
+                                  ? 'Access saved'
+                                  : 'Access unavailable · select again'),
+                              trailing: IconButton(
+                                tooltip: 'Remove folder',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () async {
+                                  try {
+                                    await _pdfStorageChannel.invokeMethod<bool>(
+                                      'removePdfFolder',
+                                      {'uri': folder['uri']},
+                                    );
+                                    await reload();
+                                    await _scan();
+                                  } catch (_) {
+                                    if (ctx.mounted) {
+                                      pdfSnack(
+                                          ctx, "Couldn't remove that folder.");
+                                    }
+                                  }
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: addFolder,
+                        icon: const Icon(Icons.create_new_folder_outlined),
+                        label: const Text('Choose folder'),
+                      ),
+                    ),
+                    if (_perm == false) ...[
+                      const SizedBox(height: 4),
+                      SizedBox(
+                        width: double.infinity,
+                        child: TextButton.icon(
+                          onPressed: _ask,
+                          icon: const Icon(Icons.search_rounded),
+                          label: const Text(
+                              'Enable automatic shared-storage search'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _open(BuildContext c, LibDoc d) {
-    if (!File(d.path).existsSync()) {
-      store.removePdf(d.path);
-      pdfSnack(c, 'That file no longer exists. It was removed from the list.');
+    if (d.uri == null && !File(d.path).existsSync()) {
+      store.removePdf(d.id);
+      pdfSnack(c, 'That file is no longer available. Refresh to search again.');
       return;
     }
     openScreen(c, PdfReaderPage(doc: d));
@@ -13109,7 +13777,9 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
             set(() => err = 'Enter a valid file name');
             return;
           }
-          if (t != d.title && File('$dir/$t.pdf').existsSync()) {
+          if (d.uri == null &&
+              t != d.title &&
+              File('$dir/$t.pdf').existsSync()) {
             set(() => err = 'A file with that name already exists');
             return;
           }
@@ -13139,6 +13809,20 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
       }),
     );
     if (name == null || name == d.title) return;
+    if (d.uri != null) {
+      final newName = '$name.pdf';
+      try {
+        final newUri = await _pdfStorageChannel.invokeMethod<String>(
+          'renamePdf',
+          {'uri': d.uri, 'name': newName},
+        );
+        if (newUri == null) throw FileSystemException('Rename failed.');
+        store.renamePdfUri(d, newUri, newName);
+      } catch (_) {
+        if (c.mounted) pdfSnack(c, "Couldn't rename this PDF.");
+      }
+      return;
+    }
     try {
       await File(d.path).rename('$dir/$name.pdf');
       store.renamePdf(d, '$dir/$name.pdf');
@@ -13150,13 +13834,17 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
   }
 
   Future<void> _share(BuildContext c, LibDoc d) async {
-    if (!File(d.path).existsSync()) {
-      store.removePdf(d.path);
-      pdfSnack(c, 'That file no longer exists.');
-      return;
-    }
     try {
-      await Share.shareXFiles([XFile(d.path)]);
+      if (d.uri != null) {
+        await _pdfStorageChannel.invokeMethod<bool>('sharePdf', {'uri': d.uri});
+      } else {
+        if (!File(d.path).existsSync()) {
+          store.removePdf(d.id);
+          pdfSnack(c, 'That file is no longer available.');
+          return;
+        }
+        await Share.shareXFiles([XFile(d.path)]);
+      }
     } catch (_) {
       if (c.mounted) pdfSnack(c, "Couldn't share this file.");
     }
@@ -13165,17 +13853,24 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
   Future<void> _delete(BuildContext c, LibDoc d) async {
     if (!await confirmDelete(c, d.name)) return;
     try {
-      await File(d.path).delete();
-      store.removePdf(d.path);
-    } on FileSystemException {
+      if (d.uri != null) {
+        await _pdfStorageChannel.invokeMethod<bool>(
+          'deletePdf',
+          {'uri': d.uri},
+        );
+      } else {
+        await File(d.path).delete();
+      }
+      store.removePdf(d.id);
+    } catch (_) {
       if (c.mounted)
         pdfSnack(c,
-            "Couldn't delete the file. Check that StudyFlow still has file access.");
+            "Couldn't delete this PDF. Check that StudyFlow still has access.");
     }
   }
 
   Future<void> _info(BuildContext c, LibDoc d) async {
-    final count = d.pageCount > 0 ? d.pageCount : await pdfPageCount(d.path);
+    final count = d.pageCount > 0 ? d.pageCount : await pdfPageCount(d);
     if (count != null && count != d.pageCount)
       store.setPdfPage(d, d.lastPage, count: count);
     if (!c.mounted) return;
@@ -13217,54 +13912,6 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
     );
   }
 
-  Widget _permissionCard(BuildContext c) {
-    final on = onSurf(c);
-    return ListView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
-        children: [
-          Glass(
-            padding: const EdgeInsets.all(24),
-            child: Column(children: [
-              Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  color: kPdfTool.withOpacity(0.18),
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                child: const Icon(Icons.folder_open_rounded,
-                    size: 34, color: kPdfTool),
-              ),
-              const SizedBox(height: 16),
-              Text('Allow access to your files',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.w800, color: on)),
-              const SizedBox(height: 8),
-              Text(
-                'To find the PDFs on your phone automatically, StudyFlow needs "All files access". '
-                'Your files stay where they are: nothing is copied, uploaded or shared.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 13.5, height: 1.4, color: on.withOpacity(0.65)),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                  width: double.infinity,
-                  child: GradientButton(
-                      label: 'Allow access',
-                      icon: Icons.lock_open_rounded,
-                      onTap: _ask)),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: openAppSettings,
-                child: const Text('Open Android settings'),
-              ),
-            ]),
-          ),
-        ]);
-  }
-
   @override
   Widget build(BuildContext context) {
     return screenFrame(
@@ -13275,41 +13922,40 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
           final on = onSurf(c);
           Widget header = SubHeader(
             title: 'PDF Reader',
-            subtitle: _perm == true
-                ? '${store.pdfs.length} documents'
-                : 'Offline and ad-free',
-            actions: _perm == true
-                ? [
-                    GlassIconBtn(Icons.refresh_rounded, _scan),
-                    PopupMenuButton<String>(
-                      tooltip: 'Sort',
-                      color: isDark(c) ? const Color(0xFF1B1636) : Colors.white,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16)),
-                      onSelected: store.setPdfSort,
-                      itemBuilder: (_) => [
-                        for (final e in kPdfSortLabels.entries)
-                          PopupMenuItem(
-                            value: e.key,
-                            child: Row(children: [
-                              Icon(Icons.check_rounded,
-                                  size: 18,
-                                  color: store.pdfSort == e.key
-                                      ? kAccent
-                                      : Colors.transparent),
-                              const SizedBox(width: 8),
-                              Text(e.value),
-                            ]),
-                          ),
-                      ],
-                      child: Glass(
-                        radius: 16,
-                        padding: const EdgeInsets.all(11),
-                        child: Icon(Icons.sort_rounded, size: 22, color: on),
-                      ),
+            subtitle: _perm == null
+                ? 'Checking available folders...'
+                : '${store.pdfs.length} documents',
+            actions: [
+              GlassIconBtn(Icons.folder_open_rounded, () => _manageFolders(c)),
+              GlassIconBtn(Icons.refresh_rounded, _scan),
+              PopupMenuButton<String>(
+                tooltip: 'Sort',
+                color: isDark(c) ? const Color(0xFF1B1636) : Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+                onSelected: store.setPdfSort,
+                itemBuilder: (_) => [
+                  for (final e in kPdfSortLabels.entries)
+                    PopupMenuItem(
+                      value: e.key,
+                      child: Row(children: [
+                        Icon(Icons.check_rounded,
+                            size: 18,
+                            color: store.pdfSort == e.key
+                                ? kAccent
+                                : Colors.transparent),
+                        const SizedBox(width: 8),
+                        Text(e.value),
+                      ]),
                     ),
-                  ]
-                : const [],
+                ],
+                child: Glass(
+                  radius: 16,
+                  padding: const EdgeInsets.all(11),
+                  child: Icon(Icons.sort_rounded, size: 22, color: on),
+                ),
+              ),
+            ],
           );
           if (_perm == null) {
             return Column(children: [
@@ -13317,10 +13963,6 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
               const Expanded(child: Center(child: CircularProgressIndicator()))
             ]);
           }
-          if (_perm == false)
-            return Column(
-                children: [header, Expanded(child: _permissionCard(c))]);
-
           final q = _query.trim().toLowerCase();
           var items = sortedPdfs(store.pdfs, store.pdfSort);
           if (_favOnly) items = items.where((d) => d.fav).toList();
@@ -13376,7 +14018,9 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
                             _scanning
                                 ? 'Looking for PDFs on your phone...'
                                 : (store.pdfs.isEmpty
-                                    ? 'No PDFs found yet.\nTap refresh to scan again.'
+                                    ? (_perm == false
+                                        ? 'No PDFs found in available folders.\nChoose folders to add PDFs.'
+                                        : 'No PDFs found yet.\nChoose folders or tap refresh to search again.')
                                     : 'No PDFs match.'),
                           ),
                         ])
@@ -13934,11 +14578,11 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
                       onPointerCancel: _pointerCancel,
                       child: ColorFiltered(
                         colorFilter: pdfFilter(bg),
-                        child: PdfViewer.file(
-                          widget.doc.path,
-                          key: ValueKey('pdf_${widget.doc.path}_$_viewerGen'),
+                        child: PdfViewer(
+                          _pdfDocumentRef(widget.doc,
+                              passwordProvider: _askPassword),
+                          key: ValueKey('pdf_${widget.doc.id}_$_viewerGen'),
                           controller: _ctrl,
-                          passwordProvider: _askPassword,
                           params: PdfViewerParams(
                             backgroundColor: Colors.white,
                             layoutPages:

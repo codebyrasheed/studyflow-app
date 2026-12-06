@@ -28,10 +28,113 @@ jobs:
           cp lib/main.dart /tmp/main.dart
           cp pubspec.yaml /tmp/pubspec.yaml
           flutter create --platforms=android --project-name study_flow --org com.studyflow .
+          mkdir -p android/app/src/main/kotlin/com/studyflow/study_flow
+          cp .github/android/MainActivity.kt android/app/src/main/kotlin/com/studyflow/study_flow/MainActivity.kt
           cp /tmp/main.dart lib/main.dart
           cp /tmp/pubspec.yaml pubspec.yaml
           sed -i 's/android:label="[^"]*"/android:label="StudyFlow"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/version "2.4.0" apply false/version "2.3.20" apply false/' android/settings.gradle.kts
+
+      - name: Register StudyFlow PDF intent filters
+        run: |
+          python3 - <<'PYEOF'
+          import xml.etree.ElementTree as ET
+
+          manifest = 'android/app/src/main/AndroidManifest.xml'
+          android_ns = 'http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android', android_ns)
+          android = lambda name: '{%s}%s' % (android_ns, name)
+          tree = ET.parse(manifest)
+          root = tree.getroot()
+          application = root.find('application')
+          if application is None:
+              raise SystemExit('Generated Android manifest has no application element.')
+
+          activity = next((item for item in application.findall('activity')
+                           if item.get(android('name'), '').endswith('MainActivity')),
+                          None)
+          if activity is None:
+              raise SystemExit('Generated MainActivity was not found in the manifest.')
+
+          def is_launcher(intent_filter):
+              actions = {node.get(android('name')) for node in intent_filter.findall('action')}
+              categories = {node.get(android('name')) for node in intent_filter.findall('category')}
+              return ('android.intent.action.MAIN' in actions and
+                      'android.intent.category.LAUNCHER' in categories)
+
+          if not any(is_launcher(item) for item in activity.findall('intent-filter')):
+              raise SystemExit('Generated MAIN/LAUNCHER filter is missing.')
+
+          activity.set(android('exported'), 'true')
+          activity.set(android('launchMode'), 'singleTop')
+
+          def has_pdf_filter(action, scheme, required_categories):
+              for intent_filter in activity.findall('intent-filter'):
+                  actions = {node.get(android('name')) for node in intent_filter.findall('action')}
+                  categories = {node.get(android('name')) for node in intent_filter.findall('category')}
+                  mime_types = {node.get(android('mimeType')) for node in intent_filter.findall('data')}
+                  schemes = {node.get(android('scheme')) for node in intent_filter.findall('data')}
+                  if (action in actions and
+                      required_categories.issubset(categories) and
+                      'application/pdf' in mime_types and scheme in schemes):
+                      return True
+              return False
+
+          def ensure_pdf_filter(action, scheme, categories):
+              if has_pdf_filter(action, scheme, categories):
+                  return
+              intent_filter = ET.SubElement(activity, 'intent-filter')
+              ET.SubElement(intent_filter, 'action', {android('name'): action})
+              for category in categories:
+                  ET.SubElement(intent_filter, 'category', {android('name'): category})
+              ET.SubElement(intent_filter, 'data', {
+                  android('mimeType'): 'application/pdf',
+                  android('scheme'): scheme,
+              })
+
+          def has_pdf_mime_filter(action, required_categories):
+              for intent_filter in activity.findall('intent-filter'):
+                  actions = {node.get(android('name')) for node in intent_filter.findall('action')}
+                  categories = {node.get(android('name')) for node in intent_filter.findall('category')}
+                  data_nodes = intent_filter.findall('data')
+                  mime_types = {node.get(android('mimeType')) for node in data_nodes}
+                  schemes = {node.get(android('scheme')) for node in data_nodes if node.get(android('scheme'))}
+                  if (action in actions and
+                      required_categories.issubset(categories) and
+                      'application/pdf' in mime_types and not schemes):
+                      return True
+              return False
+
+          def ensure_pdf_mime_filter(action, categories):
+              if has_pdf_mime_filter(action, categories):
+                  return
+              intent_filter = ET.SubElement(activity, 'intent-filter')
+              ET.SubElement(intent_filter, 'action', {android('name'): action})
+              for category in categories:
+                  ET.SubElement(intent_filter, 'category', {android('name'): category})
+              ET.SubElement(intent_filter, 'data', {android('mimeType'): 'application/pdf'})
+
+          default_category = 'android.intent.category.DEFAULT'
+          browsable_category = 'android.intent.category.BROWSABLE'
+          for scheme in ('content', 'file'):
+              ensure_pdf_filter(
+                  'android.intent.action.VIEW', scheme,
+                  {default_category, browsable_category})
+          ensure_pdf_mime_filter('android.intent.action.SEND', {default_category})
+
+          if not any(is_launcher(item) for item in activity.findall('intent-filter')):
+              raise SystemExit('PDF registration removed the MAIN/LAUNCHER filter.')
+          for action, categories in (
+              ('android.intent.action.VIEW', {default_category, browsable_category}),
+          ):
+              if not all(has_pdf_filter(action, scheme, categories) for scheme in ('content', 'file')):
+                  raise SystemExit('A PDF intent filter was not generated correctly.')
+          if not has_pdf_mime_filter('android.intent.action.SEND', {default_category}):
+              raise SystemExit('The PDF ACTION_SEND filter was not generated correctly.')
+          ET.indent(tree, space='    ')
+          tree.write(manifest, encoding='utf-8', xml_declaration=True)
+          ET.parse(manifest)
+          PYEOF
 
       - name: Repair and verify required Android NDK
         shell: bash
