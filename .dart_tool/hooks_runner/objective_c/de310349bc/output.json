@@ -2,7 +2,7 @@
   "assets": [
     {
       "encoding": {
-        "file": "/Users/abdulrasheed/Downloads/studyflow-9.9.0/.dart_tool/hooks_runner/shared/objective_c/build/de310349bc/objective_c.dylib",
+        "file": "/Users/abdulrasheed/Desktop/My_Projects/StudyFlow-Project/studyflow-app/.dart_tool/hooks_runner/shared/objective_c/build/de310349bc/objective_c.dylib",
         "id": "package:objective_c/objective_c.dylib",
         "link_mode": {
           "type": "dynamic_loading_bundle"
@@ -42,5 +42,5 @@
     "/Users/abdulrasheed/.pub-cache/hosted/pub.dev/objective_c-9.5.0/src/ffi.h"
   ],
   "status": "success",
-  "timestamp": "2026-12-02 14:51:23.000"
+  "timestamp": "2026-12-07 01:02:10.000"
 }

@@ -22,6 +22,8 @@ dependencies:
   permission_handler: ^12.0.0
   share_plus: ^10.1.4
   wakelock_plus: ^1.2.8
+  archive: ^4.0.9
+  xml: ^6.5.0
 
 dev_dependencies:
   flutter_test:

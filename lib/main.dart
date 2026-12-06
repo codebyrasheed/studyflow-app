@@ -24,6 +24,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'class_schedule.dart';
+import 'features/excel_reader/excel_reader_constants.dart';
+import 'features/excel_reader/screens/excel_home_screen.dart';
 
 // ───────────────────────── helpers ─────────────────────────
 const kExam = Color(0xFFFF6B8A);
@@ -9542,6 +9544,13 @@ final List<ToolDef> kTools = [
     icon: Icons.picture_as_pdf_rounded,
     color: kPdfTool,
     page: () => const PdfLibraryPage(),
+  ),
+  ToolDef(
+    name: 'Excel Reader',
+    desc: 'View and search .xlsx spreadsheets offline.',
+    icon: Icons.table_chart_rounded,
+    color: kExcelAccent,
+    page: () => const ExcelHomeScreen(),
   ),
 ];
 

@@ -1,0 +1,239 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+
+import '../excel_reader_constants.dart';
+
+/// Categories of user-facing file-access and validation failures.
+enum ExcelReaderErrorKind {
+  unsupportedExtension,
+  legacyXlsFormat,
+  csvNotSupported,
+  emptyFile,
+  invalidOrCorrupted,
+  encryptedWorkbook,
+  missingOrInaccessible,
+  emptyWorkbook,
+  unexpected,
+}
+
+/// Domain exception carrying a safe, human-readable error message.
+class ExcelReaderException implements Exception {
+  final ExcelReaderErrorKind kind;
+  final String userMessage;
+
+  const ExcelReaderException(this.kind, this.userMessage);
+
+  @override
+  String toString() => userMessage;
+}
+
+/// Raw file payload loaded from device storage or the system document picker.
+class PickedExcelSource {
+  final String fileName;
+  final String? filePath;
+  final String? identifier;
+  final int sizeBytes;
+  final Uint8List bytes;
+
+  const PickedExcelSource({
+    required this.fileName,
+    this.filePath,
+    this.identifier,
+    required this.sizeBytes,
+    required this.bytes,
+  });
+}
+
+/// Handles file selection and local file-system access without requesting
+/// unrestricted storage permissions.
+class ExcelFileService {
+  const ExcelFileService();
+
+  /// Opens the platform document picker filtered for `.xlsx` files.
+  /// Returns `null` when the user cancels selection.
+  Future<PickedExcelSource?> pickXlsxFile() async {
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const [kExcelSupportedExtension],
+        allowMultiple: false,
+        withData: false,
+      );
+    } catch (_) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'Unable to open the file picker. Please try again.',
+      );
+    }
+
+    if (result == null || result.files.isEmpty) {
+      return null;
+    }
+
+    final picked = result.files.single;
+    final fileName = picked.name.trim().isNotEmpty
+        ? picked.name.trim()
+        : _fileNameFromPath(picked.path);
+
+    validateFileName(fileName);
+
+    Uint8List? bytes = picked.bytes;
+    if (bytes == null && picked.path != null && picked.path!.isNotEmpty) {
+      bytes = await _readBytesFromFile(picked.path!);
+    } else if (bytes == null && picked.readStream != null) {
+      bytes = await _collectStream(picked.readStream!);
+    }
+
+    if (bytes == null) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'Could not read the selected file. Check that it is available offline and try again.',
+      );
+    }
+
+    validateRawBytes(bytes);
+
+    return PickedExcelSource(
+      fileName: fileName,
+      filePath: picked.path,
+      identifier: picked.identifier,
+      sizeBytes: bytes.length,
+      bytes: bytes,
+    );
+  }
+
+  /// Loads and validates a previously referenced local spreadsheet path.
+  Future<PickedExcelSource> readFromPath(
+    String filePath, {
+    String? fileName,
+    String? identifier,
+  }) async {
+    final trimmed = filePath.trim();
+    if (trimmed.isEmpty) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'This file reference is no longer valid. Please select the file again.',
+      );
+    }
+
+    final resolvedName = (fileName != null && fileName.trim().isNotEmpty)
+        ? fileName.trim()
+        : _fileNameFromPath(trimmed);
+
+    validateFileName(resolvedName);
+
+    final bytes = await _readBytesFromFile(trimmed);
+    validateRawBytes(bytes);
+
+    return PickedExcelSource(
+      fileName: resolvedName,
+      filePath: trimmed,
+      identifier: identifier,
+      sizeBytes: bytes.length,
+      bytes: bytes,
+    );
+  }
+
+  /// Validates that [fileName] has the supported `.xlsx` extension.
+  void validateFileName(String fileName) {
+    final lower = fileName.trim().toLowerCase();
+    if (lower.endsWith('.$kExcelSupportedExtension')) {
+      return;
+    }
+    if (lower.endsWith('.xls')) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.legacyXlsFormat,
+        'Legacy .xls spreadsheets are not supported in Excel Reader 1.0. Please open a .xlsx file.',
+      );
+    }
+    if (lower.endsWith('.csv')) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.csvNotSupported,
+        'CSV files are not supported in Excel Reader 1.0. Please open a .xlsx file.',
+      );
+    }
+    throw const ExcelReaderException(
+      ExcelReaderErrorKind.unsupportedExtension,
+      'Unsupported file format. Please choose a .xlsx spreadsheet.',
+    );
+  }
+
+  /// Performs magic-byte and emptiness checks before archive decoding so
+  /// renamed or truncated files fail fast with an accurate message.
+  void validateRawBytes(Uint8List bytes) {
+    if (bytes.isEmpty) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.emptyFile,
+        'This file is empty and contains no spreadsheet data.',
+      );
+    }
+    if (bytes.length < 4) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.invalidOrCorrupted,
+        'This file is not a valid .xlsx workbook.',
+      );
+    }
+    // Legacy OLE2 compound binary header (e.g., .xls or encrypted binary file).
+    if (bytes[0] == 0xD0 &&
+        bytes[1] == 0xCF &&
+        bytes[2] == 0x11 &&
+        bytes[3] == 0xE0) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.legacyXlsFormat,
+        'This appears to be a legacy .xls or encrypted binary file. Excel Reader 1.0 supports unencrypted .xlsx files only.',
+      );
+    }
+    // Standard ZIP local file header ("PK\x03\x04") or empty/spanned ZIP ("PK").
+    if (bytes[0] != 0x50 || bytes[1] != 0x4B) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.invalidOrCorrupted,
+        'This file is not a valid .xlsx workbook.',
+      );
+    }
+  }
+
+  Future<Uint8List> _readBytesFromFile(String path) async {
+    final file = File(path);
+    try {
+      if (!await file.exists()) {
+        throw const ExcelReaderException(
+          ExcelReaderErrorKind.missingOrInaccessible,
+          'This file could not be found. It may have been moved, deleted, or access was revoked.',
+        );
+      }
+      return await file.readAsBytes();
+    } on ExcelReaderException {
+      rethrow;
+    } on FileSystemException {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'Unable to access this file. Check permissions or pick the file again.',
+      );
+    } catch (_) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'Could not read the selected file.',
+      );
+    }
+  }
+
+  Future<Uint8List> _collectStream(Stream<List<int>> stream) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in stream) {
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
+  }
+
+  String _fileNameFromPath(String? path) {
+    if (path == null || path.isEmpty) return 'Spreadsheet.xlsx';
+    final normalized = path.replaceAll('\\', '/');
+    final parts = normalized.split('/');
+    return parts.isEmpty || parts.last.isEmpty
+        ? 'Spreadsheet.xlsx'
+        : parts.last;
+  }
+}
