@@ -136,6 +136,63 @@ jobs:
           ET.parse(manifest)
           PYEOF
 
+      - name: Register StudyFlow XLSX open-with support
+        run: |
+          python3 - <<'PYEOF'
+          import xml.etree.ElementTree as ET
+
+          manifest = 'android/app/src/main/AndroidManifest.xml'
+          android_ns = 'http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android', android_ns)
+          android = lambda name: '{%s}%s' % (android_ns, name)
+          tree = ET.parse(manifest)
+          root = tree.getroot()
+          application = root.find('application')
+          if application is None:
+              raise SystemExit('Generated Android manifest has no application element.')
+          activity = next((item for item in application.findall('activity')
+                           if item.get(android('name'), '').endswith('MainActivity')),
+                          None)
+          if activity is None:
+              raise SystemExit('Generated MainActivity was not found in the manifest.')
+
+          action_name = 'android.intent.action.VIEW'
+          required_categories = {
+              'android.intent.category.DEFAULT',
+              'android.intent.category.BROWSABLE',
+          }
+          xlsx_mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+          def has_xlsx_filter(scheme):
+              for item in activity.findall('intent-filter'):
+                  actions = {node.get(android('name')) for node in item.findall('action')}
+                  categories = {node.get(android('name')) for node in item.findall('category')}
+                  data = item.findall('data')
+                  mime_types = {node.get(android('mimeType')) for node in data}
+                  schemes = {node.get(android('scheme')) for node in data}
+                  if (action_name in actions and required_categories.issubset(categories) and
+                      xlsx_mime in mime_types and scheme in schemes):
+                      return True
+              return False
+
+          for scheme in ('content', 'file'):
+              if not has_xlsx_filter(scheme):
+                  intent_filter = ET.SubElement(activity, 'intent-filter')
+                  ET.SubElement(intent_filter, 'action', {android('name'): action_name})
+                  for category in sorted(required_categories):
+                      ET.SubElement(intent_filter, 'category', {android('name'): category})
+                  ET.SubElement(intent_filter, 'data', {
+                      android('mimeType'): xlsx_mime,
+                      android('scheme'): scheme,
+                  })
+
+          if not all(has_xlsx_filter(scheme) for scheme in ('content', 'file')):
+              raise SystemExit('The XLSX VIEW intent filter was not generated correctly.')
+          ET.indent(tree, space='    ')
+          tree.write(manifest, encoding='utf-8', xml_declaration=True)
+          ET.parse(manifest)
+          PYEOF
+
       - name: Repair and verify required Android NDK
         shell: bash
         env:

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 
 import '../excel_reader_constants.dart';
+import 'excel_folder_service.dart';
 
 /// Categories of user-facing file-access and validation failures.
 enum ExcelReaderErrorKind {
@@ -36,6 +37,7 @@ class PickedExcelSource {
   final String? identifier;
   final int sizeBytes;
   final Uint8List bytes;
+  final bool canReopen;
 
   const PickedExcelSource({
     required this.fileName,
@@ -43,17 +45,48 @@ class PickedExcelSource {
     this.identifier,
     required this.sizeBytes,
     required this.bytes,
+    this.canReopen = true,
   });
 }
 
 /// Handles file selection and local file-system access without requesting
 /// unrestricted storage permissions.
 class ExcelFileService {
-  const ExcelFileService();
+  final ExcelFolderService _folderService;
+
+  const ExcelFileService({
+    ExcelFolderService folderService = const ExcelFolderService(),
+  }) : _folderService = folderService;
 
   /// Opens the platform document picker filtered for `.xlsx` files.
   /// Returns `null` when the user cancels selection.
   Future<PickedExcelSource?> pickXlsxFile() async {
+    if (_folderService.isAndroid) {
+      Map<String, dynamic>? selection;
+      try {
+        selection = await _folderService.pickXlsxFile();
+      } catch (_) {
+        throw const ExcelReaderException(
+          ExcelReaderErrorKind.missingOrInaccessible,
+          'Unable to open the Android document picker. Please try again.',
+        );
+      }
+      if (selection == null) return null;
+      final uri = selection['uri'] as String?;
+      if (uri == null || uri.isEmpty) {
+        throw const ExcelReaderException(
+          ExcelReaderErrorKind.missingOrInaccessible,
+          'The selected document did not provide a readable location.',
+        );
+      }
+      return _readContentDocument(
+        uri,
+        expectedName: selection['name'] as String?,
+        identifier: selection['canonicalPath'] as String? ?? uri,
+        canReopen: selection['canReopen'] == true,
+      );
+    }
+
     FilePickerResult? result;
     try {
       result = await FilePicker.platform.pickFiles(
@@ -119,22 +152,118 @@ class ExcelFileService {
       );
     }
 
+    if (trimmed.startsWith('content://')) {
+      return _readContentDocument(
+        trimmed,
+        expectedName: fileName,
+        identifier: identifier ?? trimmed,
+      );
+    }
+
+    final parsed = Uri.tryParse(trimmed);
+    final resolvedPath =
+        parsed?.scheme == 'file' ? parsed!.toFilePath() : trimmed;
+
     final resolvedName = (fileName != null && fileName.trim().isNotEmpty)
         ? fileName.trim()
-        : _fileNameFromPath(trimmed);
+        : _fileNameFromPath(resolvedPath);
 
     validateFileName(resolvedName);
 
-    final bytes = await _readBytesFromFile(trimmed);
+    final bytes = await _readBytesFromFile(resolvedPath);
     validateRawBytes(bytes);
 
     return PickedExcelSource(
       fileName: resolvedName,
-      filePath: trimmed,
+      filePath: resolvedPath,
       identifier: identifier,
       sizeBytes: bytes.length,
       bytes: bytes,
     );
+  }
+
+  Future<PickedExcelSource> readIncomingDocument({
+    required String uri,
+    required String fileName,
+    required String identifier,
+    required bool canReopen,
+  }) async {
+    if (uri.startsWith('content://')) {
+      return _readContentDocument(
+        uri,
+        expectedName: fileName,
+        identifier: identifier,
+        canReopen: canReopen,
+      );
+    }
+    final parsed = Uri.tryParse(uri);
+    if (parsed?.scheme == 'file') {
+      final source = await readFromPath(
+        parsed!.toFilePath(),
+        fileName: fileName,
+        identifier: identifier,
+      );
+      return PickedExcelSource(
+        fileName: source.fileName,
+        filePath: source.filePath,
+        identifier: source.identifier,
+        sizeBytes: source.sizeBytes,
+        bytes: source.bytes,
+        canReopen: canReopen,
+      );
+    }
+    throw const ExcelReaderException(
+      ExcelReaderErrorKind.missingOrInaccessible,
+      'The incoming workbook URI is unsupported or unavailable.',
+    );
+  }
+
+  Future<PickedExcelSource> _readContentDocument(
+    String uri, {
+    String? expectedName,
+    String? identifier,
+    bool canReopen = true,
+  }) async {
+    try {
+      final document = await _folderService.readDocument(uri);
+      final documentName = document['name'] as String?;
+      var resolvedName = documentName?.trim().isNotEmpty == true
+          ? documentName!.trim()
+          : expectedName?.trim().isNotEmpty == true
+              ? expectedName!.trim()
+              : _fileNameFromPath(Uri.tryParse(uri)?.path);
+      final hasExtension = RegExp(r'\.[^./\\]+$').hasMatch(resolvedName);
+      if (!hasExtension) resolvedName = 'Spreadsheet.xlsx';
+      validateFileName(resolvedName);
+      final raw = document['bytes'];
+      final bytes = raw is Uint8List
+          ? raw
+          : raw is List
+              ? Uint8List.fromList(raw.cast<int>())
+              : null;
+      if (bytes == null) {
+        throw const ExcelReaderException(
+          ExcelReaderErrorKind.missingOrInaccessible,
+          'Could not read the selected document. Check that it is available offline and try again.',
+        );
+      }
+      validateRawBytes(bytes);
+      return PickedExcelSource(
+        fileName: resolvedName,
+        filePath: uri,
+        identifier: (document['canonicalPath'] as String?) ?? identifier ?? uri,
+        sizeBytes: bytes.length,
+        bytes: bytes,
+        canReopen: canReopen,
+      );
+    } on ExcelReaderException {
+      rethrow;
+    } catch (_) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'Unable to access this document. Its provider may have revoked access or the file may have moved.',
+      );
+    }
   }
 
   /// Validates that [fileName] has the supported `.xlsx` extension.

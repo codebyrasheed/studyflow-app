@@ -5,7 +5,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../excel_reader_constants.dart';
 import '../models/workbook_model.dart';
+import '../models/excel_folder_model.dart';
 import '../services/excel_file_service.dart';
+import '../services/excel_folder_service.dart';
 import '../services/excel_parser_service.dart';
 
 /// Persisted viewer preferences scoped solely to the Excel Reader module.
@@ -37,12 +39,166 @@ class ExcelViewerPreferences {
 class ExcelRepository {
   final ExcelFileService _fileService;
   final ExcelParserService _parserService;
+  final ExcelFolderService _folderService;
 
   const ExcelRepository({
     ExcelFileService fileService = const ExcelFileService(),
     ExcelParserService parserService = const ExcelParserService(),
+    ExcelFolderService folderService = const ExcelFolderService(),
   })  : _fileService = fileService,
-        _parserService = parserService;
+        _parserService = parserService,
+        _folderService = folderService;
+
+  /// Restores Excel's own tree selections and checks their current SAF grants.
+  Future<List<ExcelFolderModel>> loadSelectedFolders() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(kExcelSelectedFoldersPrefKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      final folders = <ExcelFolderModel>[];
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final folder = ExcelFolderModel.fromJson(
+          Map<String, dynamic>.from(entry),
+        );
+        if (folder.uri.isEmpty) continue;
+        var available = false;
+        try {
+          available = await _folderService.hasAccess(folder.uri);
+        } catch (_) {}
+        folders.add(folder.copyWith(available: available));
+      }
+      return folders;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<ExcelFolderModel?> pickExcelFolder() async {
+    final selected = await _folderService.pickFolder();
+    if (selected == null) return null;
+    final uri = selected['uri'] as String?;
+    if (uri == null || uri.isEmpty) {
+      throw const FormatException('The selected folder has no URI.');
+    }
+    final name = (selected['name'] as String?)?.trim();
+    await saveSelectedFolder(
+      uri: uri,
+      name: name == null || name.isEmpty ? 'Selected folder' : name,
+    );
+    return ExcelFolderModel(
+      uri: uri,
+      name: name == null || name.isEmpty ? 'Selected folder' : name,
+      available: true,
+    );
+  }
+
+  /// Saves a selected SAF tree without touching PDF Reader's folder settings.
+  Future<void> saveSelectedFolder({
+    required String uri,
+    required String name,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final current = await _readSavedExcelFolders(prefs);
+    final folder = ExcelFolderModel(uri: uri, name: name, available: true);
+    final next = [folder, ...current.where((item) => item.uri != uri)];
+    await prefs.setString(
+      kExcelSelectedFoldersPrefKey,
+      jsonEncode(next.map((item) => item.toJson()).toList()),
+    );
+  }
+
+  Future<void> removeSelectedFolder(String uri) async {
+    final prefs = await SharedPreferences.getInstance();
+    final current = await _readSavedExcelFolders(prefs);
+    final next = current.where((item) => item.uri != uri).toList();
+    await prefs.setString(
+      kExcelSelectedFoldersPrefKey,
+      jsonEncode(next.map((item) => item.toJson()).toList()),
+    );
+    try {
+      await _folderService.releaseAccess(uri);
+    } catch (_) {
+      // A missing platform grant must not prevent removing the local reference.
+    }
+  }
+
+  /// Finds XLSX files visible through MediaStore and Excel's saved SAF trees.
+  /// Storage outside those Android APIs is intentionally not walked directly.
+  Future<List<RecentExcelFile>> discoverWorkbooks() async {
+    if (!_folderService.isAndroid) return const [];
+    final rows = <Map<String, dynamic>>[];
+    var sourceSucceeded = false;
+    try {
+      rows.addAll(await _folderService.scanSharedXlsx());
+      sourceSucceeded = true;
+    } catch (_) {
+      // Selected SAF folders may still be available if MediaStore is restricted.
+    }
+    try {
+      final selected = await loadSelectedFolders();
+      rows.addAll(await _folderService.scanSelectedXlsx([
+        for (final folder in selected)
+          if (folder.available) folder.uri,
+      ]));
+      sourceSucceeded = true;
+    } catch (_) {
+      // Preserve the MediaStore results when a document provider is unavailable.
+    }
+    if (!sourceSucceeded) {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'Could not search shared storage or the selected Excel folders.',
+      );
+    }
+
+    final unique = <String, RecentExcelFile>{};
+    for (final row in rows) {
+      final uri = row['uri'] as String?;
+      final fileName = (row['name'] as String?)?.trim() ?? '';
+      if (uri == null ||
+          uri.isEmpty ||
+          !fileName.toLowerCase().endsWith('.xlsx')) {
+        continue;
+      }
+      final canonicalPath = (row['canonicalPath'] as String?)?.trim();
+      final key = canonicalPath?.isNotEmpty == true ? canonicalPath! : uri;
+      unique.putIfAbsent(
+        key,
+        () => RecentExcelFile(
+          id: key,
+          fileName: fileName,
+          filePath: uri,
+          identifier: key,
+          sizeBytes: (row['size'] as num?)?.toInt() ?? 0,
+          lastOpenedMs: 0,
+          modifiedMs: (row['modified'] as num?)?.toInt() ?? 0,
+        ),
+      );
+    }
+    return unique.values.toList()
+      ..sort((a, b) => b.modifiedMs.compareTo(a.modifiedMs));
+  }
+
+  Future<List<ExcelFolderModel>> _readSavedExcelFolders(
+    SharedPreferences prefs,
+  ) async {
+    try {
+      final raw = prefs.getString(kExcelSelectedFoldersPrefKey);
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return [
+        for (final item in decoded)
+          if (item is Map)
+            ExcelFolderModel.fromJson(Map<String, dynamic>.from(item)),
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
 
   /// Picks an `.xlsx` file from device storage, validates and parses it
   /// locally, and records its lightweight metadata in recent files.
@@ -58,7 +214,31 @@ class ExcelRepository {
       identifier: picked.identifier,
     );
 
-    await recordRecentWorkbook(workbook);
+    if (picked.canReopen) await recordRecentWorkbook(workbook);
+    return workbook;
+  }
+
+  /// Opens an external Android document reference and saves it as recent only
+  /// when the sender/provider allowed a reopenable reference to be retained.
+  Future<WorkbookModel> openIncomingWorkbook({
+    required String uri,
+    required String fileName,
+    required String identifier,
+    required bool canReopen,
+  }) async {
+    final source = await _fileService.readIncomingDocument(
+      uri: uri,
+      fileName: fileName,
+      identifier: identifier,
+      canReopen: canReopen,
+    );
+    final workbook = await _parserService.parseWorkbook(
+      source.bytes,
+      fileName: source.fileName,
+      filePath: source.filePath,
+      identifier: source.identifier,
+    );
+    if (source.canReopen) await recordRecentWorkbook(workbook);
     return workbook;
   }
 

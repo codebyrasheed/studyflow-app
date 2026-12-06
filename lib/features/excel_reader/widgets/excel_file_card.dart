@@ -11,6 +11,7 @@ class ExcelFileCard extends StatelessWidget {
   final VoidCallback onOpen;
   final VoidCallback? onInfo;
   final VoidCallback? onRemove;
+  final bool discovered;
 
   const ExcelFileCard({
     super.key,
@@ -18,6 +19,7 @@ class ExcelFileCard extends StatelessWidget {
     required this.onOpen,
     this.onInfo,
     this.onRemove,
+    this.discovered = false,
   });
 
   static String formatBytes(int bytes) {
@@ -39,7 +41,9 @@ class ExcelFileCard extends StatelessWidget {
       if (file.sizeBytes > 0) formatBytes(file.sizeBytes),
       if (file.sheetCount > 0)
         '${file.sheetCount} ${file.sheetCount == 1 ? 'sheet' : 'sheets'}',
-      if (file.lastOpenedMs > 0)
+      if (discovered && file.modifiedMs > 0)
+        'Modified ${DateFormat('d MMM yyyy').format(DateTime.fromMillisecondsSinceEpoch(file.modifiedMs))}',
+      if (!discovered && file.lastOpenedMs > 0)
         DateFormat('d MMM yyyy')
             .format(DateTime.fromMillisecondsSinceEpoch(file.lastOpenedMs)),
     ];

@@ -11,6 +11,7 @@ class RecentExcelFile {
   final String? identifier;
   final int sizeBytes;
   final int lastOpenedMs;
+  final int modifiedMs;
   final int sheetCount;
 
   const RecentExcelFile({
@@ -20,6 +21,7 @@ class RecentExcelFile {
     this.identifier,
     this.sizeBytes = 0,
     required this.lastOpenedMs,
+    this.modifiedMs = 0,
     this.sheetCount = 0,
   });
 
@@ -37,6 +39,7 @@ class RecentExcelFile {
         if (identifier != null) 'identifier': identifier,
         'sizeBytes': sizeBytes,
         'lastOpenedMs': lastOpenedMs,
+        if (modifiedMs > 0) 'modifiedMs': modifiedMs,
         'sheetCount': sheetCount,
       };
 
@@ -54,6 +57,7 @@ class RecentExcelFile {
       identifier: identifier,
       sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
       lastOpenedMs: (json['lastOpenedMs'] as num?)?.toInt() ?? 0,
+      modifiedMs: (json['modifiedMs'] as num?)?.toInt() ?? 0,
       sheetCount: (json['sheetCount'] as num?)?.toInt() ?? 0,
     );
   }
@@ -64,6 +68,7 @@ class RecentExcelFile {
     String? identifier,
     int? sizeBytes,
     int? lastOpenedMs,
+    int? modifiedMs,
     int? sheetCount,
   }) =>
       RecentExcelFile(
@@ -73,6 +78,7 @@ class RecentExcelFile {
         identifier: identifier ?? this.identifier,
         sizeBytes: sizeBytes ?? this.sizeBytes,
         lastOpenedMs: lastOpenedMs ?? this.lastOpenedMs,
+        modifiedMs: modifiedMs ?? this.modifiedMs,
         sheetCount: sheetCount ?? this.sheetCount,
       );
 }

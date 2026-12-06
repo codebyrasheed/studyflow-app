@@ -23,14 +23,20 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.ArrayDeque
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val METHOD_CHANNEL = "studyflow/pdf_storage"
+        private const val EXCEL_METHOD_CHANNEL = "studyflow/excel_reader_storage"
         private const val EVENT_CHANNEL = "studyflow/pdf_storage_changes"
         private const val INCOMING_PDF_EVENT_CHANNEL = "studyflow/incoming_pdfs"
+        private const val INCOMING_EXCEL_EVENT_CHANNEL = "studyflow/incoming_excel"
         private const val PICK_FOLDER_REQUEST = 7453
+        private const val PICK_EXCEL_FOLDER_REQUEST = 7454
+        private const val PICK_EXCEL_FILE_REQUEST = 7455
+        private const val XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         private const val FOLDER_PREFS = "studyflow_pdf_storage"
         private const val FOLDER_URIS = "selected_folder_uris"
         private const val TAG = "StudyFlowPdfStorage"
@@ -39,18 +45,26 @@ class MainActivity : FlutterActivity() {
 
     private val worker = Executors.newSingleThreadExecutor()
     private val incomingPdfWorker = Executors.newSingleThreadExecutor()
+    private val incomingExcelWorker = Executors.newSingleThreadExecutor()
     private var pendingFolderResult: MethodChannel.Result? = null
+    private var pendingExcelFolderResult: MethodChannel.Result? = null
+    private var pendingExcelFileResult: MethodChannel.Result? = null
     private var eventSink: EventChannel.EventSink? = null
     private val pdfObservers = mutableListOf<ContentObserver>()
     // Accessed only on the serialized storage worker.
     private val pdfCacheLeaseCounts = HashMap<String, Int>()
     private val incomingPdfLock = Any()
+    private val incomingExcelLock = Any()
     private val pendingIncomingPdfs = ArrayList<Map<String, Any?>>()
     private var incomingPdfEventSink: EventChannel.EventSink? = null
     private var incomingPdfSequence = 0L
+    private val pendingIncomingExcel = ArrayList<Map<String, Any?>>()
+    private var incomingExcelEventSink: EventChannel.EventSink? = null
+    private var incomingExcelSequence = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         queueIncomingPdf(intent)
+        queueIncomingExcel(intent)
         super.onCreate(savedInstanceState)
     }
 
@@ -58,6 +72,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         queueIncomingPdf(intent)
+        queueIncomingExcel(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -134,6 +149,36 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, EXCEL_METHOD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickExcelFolder" -> pickExcelFolder(result)
+                    "pickExcelFile" -> pickExcelFile(result)
+                    "readExcelDocument" -> {
+                        val uri = call.argument<String>("uri")
+                        if (uri == null) result.error("invalid_uri", "Document URI is missing.", null)
+                        else runWorker(result) { readExcelDocument(uri) }
+                    }
+                    "scanExcelMediaStore" -> runWorker(result) { scanExcelMediaStore() }
+                    "scanExcelSelectedFolders" -> {
+                        val uris = call.argument<List<String>>("uris") ?: emptyList()
+                        runWorker(result) { scanExcelSelectedFolders(uris) }
+                    }
+                    "consumePendingIncomingExcel" -> result.success(takePendingIncomingExcel())
+                    "hasExcelFolderAccess" -> {
+                        val value = call.argument<String>("uri")
+                        if (value == null) result.error("invalid_uri", "Folder URI is missing.", null)
+                        else result.success(hasExcelFolderAccess(value))
+                    }
+                    "releaseExcelFolderAccess" -> {
+                        val value = call.argument<String>("uri")
+                        if (value == null) result.error("invalid_uri", "Folder URI is missing.", null)
+                        else result.success(releaseExcelFolderAccess(value))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -155,6 +200,17 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     synchronized(incomingPdfLock) { incomingPdfEventSink = null }
+                }
+            })
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, INCOMING_EXCEL_EVENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    synchronized(incomingExcelLock) { incomingExcelEventSink = events }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    synchronized(incomingExcelLock) { incomingExcelEventSink = null }
                 }
             })
     }
@@ -230,6 +286,158 @@ class MainActivity : FlutterActivity() {
         synchronized(incomingPdfLock) {
             val pending = pendingIncomingPdfs.toList()
             pendingIncomingPdfs.clear()
+            pending
+        }
+
+    private fun queueIncomingExcel(intent: Intent?) {
+        val incomingIntent = intent ?: return
+        if (incomingIntent.action != Intent.ACTION_VIEW) return
+        val uri = try {
+            incomingIntent.data ?: incomingIntent.clipData?.let { clip ->
+                if (clip.itemCount > 0) clip.getItemAt(0).uri else null
+            }
+        } catch (error: Exception) {
+            Log.i(TAG, "Couldn't read incoming Excel document URI", error)
+            null
+        }
+        val sequence = synchronized(incomingExcelLock) { ++incomingExcelSequence }
+        val flags = incomingIntent.flags
+        val incomingType = incomingIntent.type
+        incomingExcelWorker.execute {
+            val payload = try {
+                if (uri == null) throw IOException("No workbook document was provided.")
+                if (!isPotentialExcelDocument(uri, incomingType)) return@execute
+                inspectIncomingExcel(uri, incomingType, flags, sequence)
+            } catch (error: Exception) {
+                Log.i(TAG, "Rejected an incoming Excel document", error)
+                incomingExcelError(sequence)
+            }
+            publishIncomingExcel(payload)
+        }
+    }
+
+    private fun isPotentialExcelDocument(uri: Uri, incomingType: String?): Boolean {
+        if (incomingType.equals(XLSX_MIME_TYPE, ignoreCase = true)) return true
+        val name = try {
+            queryIncomingMetadata(uri).first
+        } catch (_: Exception) {
+            null
+        }
+        // Some providers return application/octet-stream or no MIME type for
+        // real .xlsx documents. Trust the display name only as a candidate;
+        // Flutter still validates the actual workbook bytes before opening.
+        return name?.endsWith(".xlsx", ignoreCase = true) == true
+    }
+
+    private fun incomingExcelError(
+        sequence: Long,
+        message: String = "Couldn't open this workbook. Check that it is valid and accessible.",
+    ): Map<String, Any?> = mapOf(
+        "requestId" to "incoming-excel-$sequence",
+        "sequence" to sequence,
+        "error" to message,
+    )
+
+    private fun inspectIncomingExcel(
+        uri: Uri,
+        incomingType: String?,
+        intentFlags: Int,
+        sequence: Long,
+    ): Map<String, Any?> {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "content" && scheme != "file") {
+            throw IOException("The workbook URI uses an unsupported location.")
+        }
+        if (scheme == "content" && uri.authority.isNullOrBlank()) {
+            throw IOException("The workbook URI is invalid.")
+        }
+
+        var persisted = false
+        if (scheme == "content") {
+            val readFlag = intentFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+            val persistableFlag = intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            if (readFlag != 0 && persistableFlag != 0) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, readFlag)
+                } catch (error: Exception) {
+                    Log.i(TAG, "The sender's workbook grant could not be persisted", error)
+                }
+            }
+            persisted = contentResolver.persistedUriPermissions.any {
+                it.uri == uri && it.isReadPermission
+            }
+        }
+
+        val file = if (scheme == "file") {
+            val canonical = File(uri.path ?: throw IOException("The workbook file URI is invalid.")).canonicalFile
+            if (!canonical.isFile || !canonical.canRead()) {
+                throw IOException("The workbook file is unavailable.")
+            }
+            canonical
+        } else null
+
+        if (file == null) {
+            contentResolver.openInputStream(uri)?.use { input ->
+                if (input.read() < 0) throw IOException("The workbook document is empty.")
+            } ?: throw IOException("The document provider no longer grants access.")
+        }
+
+        val metadata = if (file == null) queryIncomingMetadata(uri) else file.name to file.length()
+        val rawName = file?.name ?: metadata.first ?: uri.lastPathSegment
+        val safeName = sanitizeIncomingExcelName(rawName)
+        val canonicalPath = if (file != null) file.canonicalPath else {
+            try {
+                if (DocumentsContract.isDocumentUri(this, uri)) {
+                    externalStoragePath(DocumentsContract.getDocumentId(uri))
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return mapOf(
+            "requestId" to "incoming-excel-$sequence",
+            "sequence" to sequence,
+            "uri" to uri.toString(),
+            "name" to safeName,
+            "size" to (metadata.second ?: 0L),
+            "modified" to (file?.lastModified() ?: 0L),
+            "mimeType" to (incomingType ?: try { contentResolver.getType(uri) } catch (_: Exception) { null }),
+            "canonicalPath" to canonicalPath,
+            "canReopen" to (persisted || file?.canRead() == true),
+        )
+    }
+
+    private fun sanitizeIncomingExcelName(value: String?): String {
+        var cleaned = value.orEmpty()
+            .filter { it >= ' ' && it != '\u007f' && it != '/' && it != '\\' }
+            .trim()
+            .take(180)
+        if (cleaned.isBlank()) cleaned = "Incoming workbook.xlsx"
+        if (!cleaned.contains('.') && cleaned != "Incoming workbook.xlsx") cleaned += ".xlsx"
+        return cleaned
+    }
+
+    private fun publishIncomingExcel(payload: Map<String, Any?>) {
+        val sink = synchronized(incomingExcelLock) {
+            val current = incomingExcelEventSink
+            if (current == null) pendingIncomingExcel.add(payload)
+            current
+        } ?: return
+        runOnUiThread {
+            val activeSink = synchronized(incomingExcelLock) {
+                if (incomingExcelEventSink === sink) sink else {
+                    pendingIncomingExcel.add(payload)
+                    null
+                }
+            }
+            activeSink?.success(payload)
+        }
+    }
+
+    private fun takePendingIncomingExcel(): List<Map<String, Any?>> =
+        synchronized(incomingExcelLock) {
+            val pending = pendingIncomingExcel.toList()
+            pendingIncomingExcel.clear()
             pending
         }
 
@@ -381,9 +589,100 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun pickExcelFolder(result: MethodChannel.Result) {
+        if (pendingExcelFolderResult != null) {
+            result.error("picker_busy", "The folder picker is already open.", null)
+            return
+        }
+        pendingExcelFolderResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            }
+            startActivityForResult(intent, PICK_EXCEL_FOLDER_REQUEST)
+        } catch (error: Exception) {
+            pendingExcelFolderResult = null
+            result.error("folder_picker_failed", error.message ?: "Couldn't open folder picker.", null)
+        }
+    }
+
+    private fun pickExcelFile(result: MethodChannel.Result) {
+        if (pendingExcelFileResult != null) {
+            result.error("picker_busy", "The document picker is already open.", null)
+            return
+        }
+        pendingExcelFileResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(
+                    Intent.EXTRA_MIME_TYPES,
+                    arrayOf(XLSX_MIME_TYPE, "application/octet-stream", "application/zip", "*/*"),
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            startActivityForResult(intent, PICK_EXCEL_FILE_REQUEST)
+        } catch (error: Exception) {
+            pendingExcelFileResult = null
+            result.error("document_picker_failed", error.message ?: "Couldn't open document picker.", null)
+        }
+    }
+
     @Deprecated("Deprecated in Android, retained for the generated FlutterActivity contract")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_EXCEL_FILE_REQUEST) {
+            val excelResult = pendingExcelFileResult ?: return
+            pendingExcelFileResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                excelResult.success(null)
+                return
+            }
+            val uri = data.data!!
+            val grantFlags = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+            if (grantFlags != 0) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, grantFlags)
+                } catch (error: Exception) {
+                    Log.i(TAG, "The selected workbook provider did not retain a grant", error)
+                }
+            }
+            try {
+                val persisted = contentResolver.persistedUriPermissions.any {
+                    it.uri == uri && it.isReadPermission
+                }
+                excelResult.success(excelDocumentMetadata(uri) + ("canReopen" to persisted))
+            } catch (error: Exception) {
+                excelResult.error("document_unavailable", error.message ?: "The selected workbook is unavailable.", null)
+            }
+            return
+        }
+        if (requestCode == PICK_EXCEL_FOLDER_REQUEST) {
+            val excelResult = pendingExcelFolderResult ?: return
+            pendingExcelFolderResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                excelResult.success(null)
+                return
+            }
+            val uri = data.data!!
+            val grantFlags = data.flags and
+                (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            try {
+                if ((grantFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
+                    throw SecurityException("The folder provider did not grant read access.")
+                }
+                contentResolver.takePersistableUriPermission(uri, grantFlags)
+                excelResult.success(mapOf("uri" to uri.toString(), "name" to folderName(uri)))
+            } catch (error: Exception) {
+                excelResult.error("folder_grant_failed", error.message ?: "Couldn't retain folder access.", null)
+            }
+            return
+        }
         if (requestCode != PICK_FOLDER_REQUEST) return
         val result = pendingFolderResult ?: return
         pendingFolderResult = null
@@ -405,6 +704,232 @@ class MainActivity : FlutterActivity() {
             refreshPdfObservers()
         } catch (error: Exception) {
             result.error("folder_grant_failed", error.message ?: "Couldn't retain folder access.", null)
+        }
+    }
+
+    private fun hasExcelFolderAccess(value: String): Boolean {
+        val uri = Uri.parse(value)
+        return contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission
+        } && folderName(uri) != "Unavailable folder"
+    }
+
+    private fun releaseExcelFolderAccess(value: String): Boolean {
+        val uri = Uri.parse(value)
+        // A persisted grant is shared by the app for a given URI. Keep it if PDF
+        // Reader also has this folder selected, so removing it from Excel cannot
+        // revoke PDF Reader's configured access.
+        val pdfFolders = getSharedPreferences(FOLDER_PREFS, MODE_PRIVATE)
+            .getStringSet(FOLDER_URIS, emptySet()).orEmpty()
+        if (value in pdfFolders) return true
+        try {
+            val permission = contentResolver.persistedUriPermissions.firstOrNull { it.uri == uri }
+            if (permission != null) {
+                var flags = 0
+                if (permission.isReadPermission) flags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                if (permission.isWritePermission) flags = flags or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                contentResolver.releasePersistableUriPermission(uri, flags)
+            }
+        } catch (_: Exception) {
+            // The local selection is removed even if Android already revoked access.
+        }
+        return true
+    }
+
+    private fun excelDocumentMetadata(uri: Uri): Map<String, Any?> {
+        var name: String? = null
+        var size: Long? = null
+        var modified: Long? = null
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameColumn >= 0 && !cursor.isNull(nameColumn)) name = cursor.getString(nameColumn)
+                    if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) size = cursor.getLong(sizeColumn)
+                }
+            }
+        } catch (_: Exception) {
+            // Some providers omit OpenableColumns; use the URI and descriptor below.
+        }
+        try {
+            if (DocumentsContract.isDocumentUri(this, uri)) {
+                contentResolver.query(
+                    uri,
+                    arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    val modifiedColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    if (cursor.moveToFirst() && modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)) {
+                        modified = cursor.getLong(modifiedColumn)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        if (size == null || size!! <= 0L) {
+            try {
+                contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                    if (descriptor.statSize > 0L) size = descriptor.statSize
+                }
+            } catch (_: Exception) {}
+        }
+        val resolvedName = name?.takeIf { it.isNotBlank() }
+            ?: Uri.decode(uri.lastPathSegment).orEmpty().substringAfterLast('/')
+        val canonicalPath = try {
+            if (DocumentsContract.isDocumentUri(this, uri)) {
+                externalStoragePath(DocumentsContract.getDocumentId(uri))
+            } else null
+        } catch (_: Exception) {
+            null
+        }
+        return mapOf(
+            "uri" to uri.toString(),
+            "name" to resolvedName,
+            "size" to (size ?: 0L),
+            "modified" to (modified ?: 0L),
+            "mimeType" to try { contentResolver.getType(uri) } catch (_: Exception) { null },
+            "canonicalPath" to canonicalPath,
+        )
+    }
+
+    private fun readExcelDocument(value: String): Map<String, Any?> {
+        val uri = Uri.parse(value)
+        if (uri.scheme != "content") throw IOException("The workbook URI is not a content document.")
+        val metadata = excelDocumentMetadata(uri)
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IOException("The document provider no longer grants access.")
+        return metadata + ("bytes" to bytes)
+    }
+
+    private fun scanExcelMediaStore(): List<Map<String, Any?>> {
+        val collection = MediaStore.Files.getContentUri("external")
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATA,
+        )
+        val selection = "(${MediaStore.MediaColumns.MIME_TYPE} = ? OR LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?)"
+        val output = LinkedHashMap<String, Map<String, Any?>>()
+        contentResolver.query(
+            collection,
+            projection,
+            selection,
+            arrayOf(XLSX_MIME_TYPE, "%.xlsx"),
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+        )?.use { cursor ->
+            val idColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+            val nameColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+            val mimeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+            val sizeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+            val modifiedColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            val pathColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+            while (cursor.moveToNext()) {
+                if (idColumn < 0) continue
+                val name = if (nameColumn >= 0) cursor.getString(nameColumn).orEmpty() else ""
+                if (!name.endsWith(".xlsx", ignoreCase = true)) continue
+                val id = cursor.getLong(idColumn)
+                val uri = Uri.withAppendedPath(collection, id.toString())
+                val canonicalPath = if (pathColumn >= 0 && !cursor.isNull(pathColumn)) {
+                    canonicalSharedPath(cursor.getString(pathColumn))
+                } else null
+                val row = mapOf(
+                    "uri" to uri.toString(),
+                    "canonicalPath" to canonicalPath,
+                    "name" to name,
+                    "mimeType" to if (mimeColumn >= 0 && !cursor.isNull(mimeColumn)) cursor.getString(mimeColumn) else null,
+                    "size" to if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) cursor.getLong(sizeColumn) else 0L,
+                    "modified" to if (modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)) cursor.getLong(modifiedColumn) * 1000L else 0L,
+                )
+                output.putIfAbsent(canonicalPath ?: uri.toString(), row)
+            }
+        }
+        return output.values.toList()
+    }
+
+    private fun scanExcelSelectedFolders(values: List<String>): List<Map<String, Any?>> {
+        val output = LinkedHashMap<String, Map<String, Any?>>()
+        for (value in values.distinct()) {
+            try {
+                val treeUri = Uri.parse(value)
+                val permissionPresent = contentResolver.persistedUriPermissions.any {
+                    it.uri == treeUri && it.isReadPermission
+                }
+                if (!permissionPresent) continue
+                walkExcelTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri), output)
+            } catch (error: Exception) {
+                Log.i(TAG, "Skipping an unavailable Excel folder", error)
+            }
+        }
+        return output.values.toList()
+    }
+
+    private fun walkExcelTree(
+        treeUri: Uri,
+        rootId: String,
+        output: LinkedHashMap<String, Map<String, Any?>>,
+    ) {
+        val pending = ArrayDeque<String>()
+        val visited = HashSet<String>()
+        pending.addLast(rootId)
+        while (pending.isNotEmpty()) {
+            val parentId = pending.removeLast()
+            if (!visited.add(parentId)) continue
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+            try {
+                contentResolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    val idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    val modifiedColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    while (cursor.moveToNext()) {
+                        if (idColumn < 0 || cursor.isNull(idColumn)) continue
+                        val id = cursor.getString(idColumn)
+                        val name = if (nameColumn >= 0 && !cursor.isNull(nameColumn)) cursor.getString(nameColumn).orEmpty() else ""
+                        val mime = if (mimeColumn >= 0 && !cursor.isNull(mimeColumn)) cursor.getString(mimeColumn).orEmpty() else ""
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            pending.addLast(id)
+                        } else if (name.endsWith(".xlsx", ignoreCase = true)) {
+                            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                            val canonicalPath = externalStoragePath(id)
+                            val row = mapOf(
+                                "uri" to uri.toString(),
+                                "canonicalPath" to canonicalPath,
+                                "name" to name,
+                                "mimeType" to mime,
+                                "size" to if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) cursor.getLong(sizeColumn) else 0L,
+                                "modified" to if (modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)) cursor.getLong(modifiedColumn) else 0L,
+                            )
+                            output.putIfAbsent(canonicalPath ?: uri.toString(), row)
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                Log.i(TAG, "Skipping an Excel folder the provider can't read", error)
+            }
         }
     }
 
@@ -798,8 +1323,10 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         clearPdfObservers()
         synchronized(incomingPdfLock) { incomingPdfEventSink = null }
+        synchronized(incomingExcelLock) { incomingExcelEventSink = null }
         worker.shutdown()
         incomingPdfWorker.shutdown()
+        incomingExcelWorker.shutdown()
         super.onDestroy()
     }
 }

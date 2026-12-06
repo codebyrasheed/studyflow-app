@@ -14,10 +14,12 @@ import '../services/excel_file_service.dart';
 import '../widgets/spreadsheet_grid.dart';
 import '../widgets/spreadsheet_toolbar.dart';
 import '../widgets/worksheet_tabs.dart';
+import '../widgets/excel_reader_theme.dart';
 
 /// Read-only spreadsheet viewer screen aligned with StudyFlow's PDF Reader
-/// toolbar, search bar, settings modal, and Light/Dark Mode integration.
-class SpreadsheetViewerScreen extends StatefulWidget {
+/// toolbar and search conventions. Excel Reader's local theme keeps this
+/// screen in Light Mode independently.
+class SpreadsheetViewerScreen extends StatelessWidget {
   final String title;
   final WorkbookModel? initialWorkbook;
   final RecentExcelFile? recentFile;
@@ -32,11 +34,35 @@ class SpreadsheetViewerScreen extends StatefulWidget {
   });
 
   @override
-  State<SpreadsheetViewerScreen> createState() =>
+  Widget build(BuildContext context) => ExcelReaderTheme(
+        child: _SpreadsheetViewerContent(
+          title: title,
+          initialWorkbook: initialWorkbook,
+          recentFile: recentFile,
+          repository: repository,
+        ),
+      );
+}
+
+class _SpreadsheetViewerContent extends StatefulWidget {
+  final String title;
+  final WorkbookModel? initialWorkbook;
+  final RecentExcelFile? recentFile;
+  final ExcelRepository repository;
+
+  const _SpreadsheetViewerContent({
+    required this.title,
+    required this.initialWorkbook,
+    required this.recentFile,
+    required this.repository,
+  });
+
+  @override
+  State<_SpreadsheetViewerContent> createState() =>
       _SpreadsheetViewerScreenState();
 }
 
-class _SpreadsheetViewerScreenState extends State<SpreadsheetViewerScreen> {
+class _SpreadsheetViewerScreenState extends State<_SpreadsheetViewerContent> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   final ScrollController _horizontalController = ScrollController();
@@ -389,28 +415,26 @@ class _SpreadsheetViewerScreenState extends State<SpreadsheetViewerScreen> {
   }
 
   Future<void> _showViewerSettings() async {
-    const panelBackground = Color(0xF21D1A30);
-    const panelTop = Color(0xF226203D);
-    const panelBorder = Color(0x35FFFFFF);
-    const primaryText = Color(0xFFF7F5FF);
-    const secondaryText = Color(0xFFB9B1D0);
+    const panelBackground = Color(0xFFF7F9FC);
+    const panelTop = Colors.white;
+    const panelBorder = Color(0xFFDDE3EA);
+    const primaryText = Color(0xFF1B1636);
+    const secondaryText = Color(0xFF5D6470);
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      barrierColor: Colors.black54,
+      barrierColor: Colors.black26,
       builder: (modalContext) {
-        final modalTheme = Theme.of(modalContext).copyWith(
-          brightness: Brightness.dark,
-          colorScheme: const ColorScheme.dark(
-            primary: kExcelAccent,
-            secondary: kExcelAccentSoft,
+        final modalTheme = ExcelReaderTheme.lightTheme.copyWith(
+          colorScheme: ExcelReaderTheme.lightTheme.colorScheme.copyWith(
             surface: panelBackground,
             onSurface: primaryText,
           ),
           scaffoldBackgroundColor: panelBackground,
           canvasColor: panelBackground,
+          iconTheme: const IconThemeData(color: kExcelAccent),
         );
         return Theme(
           data: modalTheme,
@@ -487,7 +511,7 @@ class _SpreadsheetViewerScreenState extends State<SpreadsheetViewerScreen> {
                               ),
                               const SizedBox(height: 4),
                               const Text(
-                                'Theme follows your StudyFlow Light/Dark preference.',
+                                'Excel Reader always uses Light Mode.',
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   color: secondaryText,
@@ -506,7 +530,7 @@ class _SpreadsheetViewerScreenState extends State<SpreadsheetViewerScreen> {
                                 },
                               ),
                               Divider(
-                                color: Colors.white.withValues(alpha: 0.10),
+                                color: panelBorder,
                                 height: 1,
                               ),
                               settingRow(
@@ -520,7 +544,7 @@ class _SpreadsheetViewerScreenState extends State<SpreadsheetViewerScreen> {
                                 },
                               ),
                               Divider(
-                                color: Colors.white.withValues(alpha: 0.10),
+                                color: panelBorder,
                                 height: 1,
                               ),
                               settingRow(

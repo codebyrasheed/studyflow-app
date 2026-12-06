@@ -25,6 +25,7 @@ const String kExcelSupportedExtension = 'xlsx';
 
 /// SharedPreferences keys scoped strictly to Excel Reader.
 const String kExcelRecentFilesPrefKey = 'excel_recent_files_v1';
+const String kExcelSelectedFoldersPrefKey = 'excel_reader_selected_folders_v1';
 const String kExcelKeepScreenOnPrefKey = 'excel_keep_screen_on_v1';
 const String kExcelShowGridlinesPrefKey = 'excel_show_gridlines_v1';
 const String kExcelWrapTextPrefKey = 'excel_wrap_text_v1';

@@ -20,10 +20,12 @@ import 'excel_reader_parser_test.dart';
 class _StubExcelRepository extends ExcelRepository {
   final Future<WorkbookModel?> Function()? onPick;
   final Future<WorkbookModel> Function(RecentExcelFile file)? onOpenRecent;
+  final Future<List<RecentExcelFile>> Function()? onDiscover;
 
   const _StubExcelRepository({
     this.onPick,
     this.onOpenRecent,
+    this.onDiscover,
   });
 
   @override
@@ -36,6 +38,12 @@ class _StubExcelRepository extends ExcelRepository {
   Future<WorkbookModel> openFromRecent(RecentExcelFile recent) {
     if (onOpenRecent != null) return onOpenRecent!(recent);
     return super.openFromRecent(recent);
+  }
+
+  @override
+  Future<List<RecentExcelFile>> discoverWorkbooks() {
+    if (onDiscover != null) return onDiscover!();
+    return super.discoverWorkbooks();
   }
 }
 
@@ -172,6 +180,7 @@ void main() {
     expect(find.byKey(const ValueKey('tool_PDF Reader')), findsOneWidget);
 
     await tester.ensureVisible(excelTool);
+    await tester.pumpAndSettle();
     await tester.tap(excelTool);
     await tester.pumpAndSettle();
 
@@ -211,7 +220,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'missing_name');
     await tester.pumpAndSettle();
     expect(find.text('Campus_Grades'), findsNothing);
-    expect(find.textContaining('No recent spreadsheets match'), findsOneWidget);
+    expect(find.textContaining('No workbooks match'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Clear search'));
     await tester.pumpAndSettle();
@@ -230,7 +239,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Campus_Grades'), findsNothing);
-    expect(find.textContaining('No spreadsheets opened yet'), findsOneWidget);
+    expect(find.textContaining('No workbooks found yet'), findsOneWidget);
 
     // Verify SharedPreferences only held metadata, never cell data.
     final prefs = await SharedPreferences.getInstance();
@@ -240,7 +249,90 @@ void main() {
   });
 
   testWidgets(
-      'SpreadsheetViewerScreen supports worksheets, search, zoom, scrolling, and light/dark modes',
+      'ExcelHomeScreen lists discovered files without duplicating recents',
+      (tester) async {
+    const duplicatePath = '/storage/emulated/0/Documents/duplicate.xlsx';
+    SharedPreferences.setMockInitialValues({
+      kExcelRecentFilesPrefKey: jsonEncode([
+        RecentExcelFile(
+          id: duplicatePath,
+          fileName: 'duplicate.xlsx',
+          filePath: 'content://media/1',
+          identifier: duplicatePath,
+          sizeBytes: 1024,
+          lastOpenedMs: 1000,
+          sheetCount: 2,
+        ).toJson(),
+      ]),
+    });
+    final repository = _StubExcelRepository(
+      onDiscover: () async => [
+        RecentExcelFile(
+          id: duplicatePath,
+          fileName: 'duplicate.xlsx',
+          filePath: 'content://tree/duplicate',
+          identifier: duplicatePath,
+          sizeBytes: 1024,
+          lastOpenedMs: 0,
+        ),
+        const RecentExcelFile(
+          id: 'content://tree/draft',
+          fileName: 'draft.xlsx',
+          filePath: 'content://tree/draft',
+          identifier: 'content://tree/draft',
+          sizeBytes: 2048,
+          lastOpenedMs: 0,
+          modifiedMs: 2000,
+        ),
+      ],
+    );
+    tester.view.physicalSize = const Size(600, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: app.buildTheme(Brightness.light),
+      home: ExcelHomeScreen(repository: repository),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('duplicate'), findsOneWidget);
+    expect(find.text('Available Workbooks'), findsOneWidget);
+    expect(find.text('draft'), findsOneWidget);
+    expect(find.text('2 KB · Modified 1 Jan 1970'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'draft');
+    await tester.pumpAndSettle();
+    expect(find.text('duplicate'), findsNothing);
+    expect(find.text('draft'), findsNWidgets(2));
+  });
+
+  testWidgets('Open Excel File opens the selected workbook in the viewer',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = _StubExcelRepository(
+      onPick: () async => _sampleWorkbook(),
+    );
+    tester.view.physicalSize = const Size(600, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: app.buildTheme(Brightness.light),
+      home: ExcelHomeScreen(repository: repository),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open Excel File'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SpreadsheetViewerScreen), findsOneWidget);
+    expect(find.text('Campus_Grades'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'SpreadsheetViewerScreen supports worksheets, search, zoom, scrolling, and theme isolation',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final workbook = _sampleWorkbook();
@@ -252,6 +344,7 @@ void main() {
           darkTheme: app.buildTheme(Brightness.dark),
           themeMode: mode,
           home: SpreadsheetViewerScreen(
+            key: ValueKey(mode),
             title: workbook.displayTitle,
             initialWorkbook: workbook,
           ),

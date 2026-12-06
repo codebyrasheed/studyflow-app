@@ -25,7 +25,12 @@ import 'package:share_plus/share_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'class_schedule.dart';
 import 'features/excel_reader/excel_reader_constants.dart';
+import 'features/excel_reader/repositories/excel_repository.dart';
 import 'features/excel_reader/screens/excel_home_screen.dart';
+import 'features/excel_reader/screens/spreadsheet_viewer_screen.dart';
+import 'features/excel_reader/services/excel_file_service.dart';
+import 'features/excel_reader/services/excel_folder_service.dart';
+import 'features/excel_reader/widgets/excel_reader_theme.dart';
 
 // ───────────────────────── helpers ─────────────────────────
 const kExam = Color(0xFFFF6B8A);
@@ -1230,7 +1235,9 @@ class StudyFlowApp extends StatelessWidget {
         themeMode: store.mode,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
-        home: _IncomingPdfHost(child: const Shell()),
+        home: _IncomingPdfHost(
+          child: _IncomingExcelHost(child: const Shell()),
+        ),
       ),
     );
   }
@@ -1348,6 +1355,194 @@ class _IncomingPdfHostState extends State<_IncomingPdfHost> {
       pdfSnack(context,
           "Couldn't open this PDF. Check that the file is valid and accessible.");
     }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _IncomingExcelHost extends StatefulWidget {
+  final Widget child;
+  const _IncomingExcelHost({required this.child});
+
+  @override
+  State<_IncomingExcelHost> createState() => _IncomingExcelHostState();
+}
+
+class _IncomingExcelHostState extends State<_IncomingExcelHost> {
+  final ExcelFolderService _service = const ExcelFolderService();
+  final ExcelRepository _repository = const ExcelRepository();
+  final List<Map<String, dynamic>> _queue = [];
+  final Set<String> _seenRequestIds = {};
+  StreamSubscription<dynamic>? _subscription;
+  bool _pendingLoaded = false;
+  bool _processing = false;
+  String? _activeUri;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Platform.isAndroid) {
+      _pendingLoaded = true;
+      return;
+    }
+    _subscription = _service.incomingExcelEvents.listen(
+      _acceptIncoming,
+      onError: (_) {},
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_loadPendingIncoming());
+    });
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _acceptIncoming(dynamic value) {
+    if (value is! Map) return;
+    late final Map<String, dynamic> message;
+    try {
+      message = Map<String, dynamic>.from(value);
+    } catch (_) {
+      return;
+    }
+    final requestId = message['requestId']?.toString();
+    final incomingUri = message['uri']?.toString();
+    if (requestId == null ||
+        requestId.isEmpty ||
+        (incomingUri != null &&
+            (incomingUri == _activeUri ||
+                _queue.any((item) => item['uri'] == incomingUri))) ||
+        !_seenRequestIds.add(requestId)) {
+      return;
+    }
+    if (_seenRequestIds.length > 128) {
+      _seenRequestIds.remove(_seenRequestIds.first);
+    }
+    _queue.add(message);
+    if (_pendingLoaded) unawaited(_processQueue());
+  }
+
+  Future<void> _loadPendingIncoming() async {
+    try {
+      for (final message in await _service.consumePendingIncomingExcel()) {
+        _acceptIncoming(message);
+      }
+    } catch (_) {
+      // Keep StudyFlow usable if the host platform has no Android bridge.
+    }
+    if (!mounted) return;
+    _queue.sort((a, b) => ((a['sequence'] as num?)?.toInt() ?? 0).compareTo(
+          (b['sequence'] as num?)?.toInt() ?? 0,
+        ));
+    _pendingLoaded = true;
+    unawaited(_processQueue());
+  }
+
+  Future<void> _processQueue() async {
+    if (_processing || !_pendingLoaded) return;
+    _processing = true;
+    try {
+      while (mounted && _queue.isNotEmpty) {
+        _queue.sort((a, b) => ((a['sequence'] as num?)?.toInt() ?? 0).compareTo(
+              (b['sequence'] as num?)?.toInt() ?? 0,
+            ));
+        await _openIncoming(_queue.removeAt(0));
+      }
+    } finally {
+      _processing = false;
+      if (mounted && _queue.isNotEmpty) unawaited(_processQueue());
+    }
+  }
+
+  Future<void> _openIncoming(Map<String, dynamic> message) async {
+    if (message['error'] != null) {
+      await _showIncomingError(message['error'].toString());
+      return;
+    }
+    final uri = message['uri'] as String?;
+    if (uri == null || uri.isEmpty) {
+      await _showIncomingError(
+        'The incoming workbook did not include a document.',
+      );
+      return;
+    }
+    if (_activeUri == uri) return;
+    _activeUri = uri;
+    final name = message['name'] as String? ?? 'Incoming workbook.xlsx';
+    final canReopen = message['canReopen'] == true;
+    final identifier = (message['canonicalPath'] as String?) ?? uri;
+    try {
+      final workbook = await _repository.openIncomingWorkbook(
+        uri: uri,
+        fileName: name,
+        identifier: identifier,
+        canReopen: canReopen,
+      );
+      if (!mounted) return;
+      await openScreen(
+        context,
+        SpreadsheetViewerScreen(
+          title: workbook.displayTitle,
+          initialWorkbook: workbook,
+          repository: _repository,
+        ),
+        bypassDebounce: true,
+      );
+      if (mounted && !canReopen) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'This workbook was opened, but the sender only granted temporary access, so it was not added to recent files.',
+              style: TextStyle(color: Colors.white),
+            ),
+            backgroundColor: Color(0xFF1B1636),
+          ),
+        );
+      }
+    } on ExcelReaderException catch (error) {
+      await _showIncomingError(error.userMessage);
+    } catch (_) {
+      await _showIncomingError(
+        'Could not open this workbook. Check that it is a valid and accessible XLSX file.',
+      );
+    } finally {
+      _activeUri = null;
+    }
+  }
+
+  Future<void> _showIncomingError(String message) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Theme(
+        data: ExcelReaderTheme.lightTheme,
+        child: AlertDialog(
+          title: const Text('Could not open workbook'),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                unawaited(openScreen(
+                  context,
+                  const ExcelHomeScreen(),
+                  bypassDebounce: true,
+                ));
+              },
+              child: const Text('Go to Excel Reader'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
