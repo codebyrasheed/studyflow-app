@@ -8,7 +8,7 @@ StudyFlow is an Android student productivity and academic management app built w
 [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?logo=dart&logoColor=white)](https://dart.dev/)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)](#)
 
-> **Get the app:** [Download the prebuilt StudyFlow APK](YOUR_GOOGLE_DRIVE_APK_DOWNLOAD_LINK)
+> **Get the app:** [Download the prebuilt StudyFlow APK](https://drive.google.com/file/d/1Tm89-DluVdTbvUI-81h8GvwzibCng5u0/view?usp=drivesdk)
 
 ## Table of contents
 
