@@ -208,7 +208,7 @@ Because this repository generates Android scaffolding in CI instead of tracking 
 
 ### Download StudyFlow for Android
 
-[**Download the StudyFlow APK from Google Drive**](YOUR_GOOGLE_DRIVE_APK_DOWNLOAD_LINK)
+[**Download the StudyFlow APK from Google Drive**](https://drive.google.com/file/d/1Tm89-DluVdTbvUI-81h8GvwzibCng5u0/view?usp=drivesdk)
 
 Replace `YOUR_GOOGLE_DRIVE_APK_DOWNLOAD_LINK` above with a Google Drive link to the APK and make sure its sharing permissions allow students to download it.
 
