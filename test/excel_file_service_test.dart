@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:study_flow/features/excel_reader/excel_reader_constants.dart';
+import 'package:study_flow/features/excel_reader/models/workbook_model.dart';
 import 'package:study_flow/features/excel_reader/repositories/excel_repository.dart';
 import 'package:study_flow/features/excel_reader/services/excel_file_service.dart';
 import 'package:study_flow/features/excel_reader/services/excel_folder_service.dart';
@@ -114,6 +117,55 @@ void main() {
         ExcelReaderErrorKind.invalidOrCorrupted,
       )),
     );
+  });
+
+  test('filesystem rename and delete operate on the actual workbook file',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('studyflow-excel-');
+    addTearDown(() => directory.delete(recursive: true));
+    final original = File('${directory.path}/Original.xlsx');
+    await original.writeAsString('workbook payload');
+    final reference = RecentExcelFile(
+      id: original.path,
+      fileName: 'Original.xlsx',
+      filePath: original.path,
+      lastOpenedMs: 1,
+    );
+    const service = ExcelFileService();
+
+    final renamedPath = await service.renameWorkbook(reference, 'Renamed.xlsx');
+    final renamed = File(renamedPath);
+    expect(await original.exists(), isFalse);
+    expect(await renamed.readAsString(), 'workbook payload');
+
+    await service.deleteWorkbook(reference.copyWith(
+      id: renamedPath,
+      fileName: 'Renamed.xlsx',
+      filePath: renamedPath,
+    ));
+    expect(await renamed.exists(), isFalse);
+  });
+
+  test('filesystem rename refuses to overwrite another workbook', () async {
+    final directory = await Directory.systemTemp.createTemp('studyflow-excel-');
+    addTearDown(() => directory.delete(recursive: true));
+    final original = File('${directory.path}/Original.xlsx');
+    final existing = File('${directory.path}/Existing.xlsx');
+    await original.writeAsString('original payload');
+    await existing.writeAsString('existing payload');
+    final reference = RecentExcelFile(
+      id: original.path,
+      fileName: 'Original.xlsx',
+      filePath: original.path,
+      lastOpenedMs: 1,
+    );
+
+    await expectLater(
+      const ExcelFileService().renameWorkbook(reference, 'Existing.xlsx'),
+      throwsA(isA<ExcelReaderException>()),
+    );
+    expect(await original.readAsString(), 'original payload');
+    expect(await existing.readAsString(), 'existing payload');
   });
 
   test('revoked content document access produces an actionable file error',

@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../main.dart';
 import '../excel_reader_constants.dart';
@@ -10,8 +11,16 @@ import '../models/excel_folder_model.dart';
 import '../repositories/excel_repository.dart';
 import '../services/excel_file_service.dart';
 import '../widgets/excel_file_card.dart';
-import '../widgets/excel_reader_theme.dart';
 import 'spreadsheet_viewer_screen.dart';
+
+const Map<String, String> _excelSortLabels = {
+  'modNew': 'Last Modified — Newest First',
+  'modOld': 'Last Modified — Oldest First',
+  'nameAz': 'Name — A to Z',
+  'nameZa': 'Name — Z to A',
+  'sizeBig': 'Size — Largest First',
+  'sizeSmall': 'Size — Smallest First',
+};
 
 /// Landing screen for Excel Reader inside Tools Hub.
 ///
@@ -27,9 +36,8 @@ class ExcelHomeScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => ExcelReaderTheme(
-        child: _ExcelHomeScreenContent(repository: repository),
-      );
+  Widget build(BuildContext context) =>
+      _ExcelHomeScreenContent(repository: repository);
 }
 
 class _ExcelHomeScreenContent extends StatefulWidget {
@@ -49,6 +57,8 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
   bool _loadingRecent = true;
   bool _loadingDiscovery = true;
   bool _openingFile = false;
+  String _filter = 'all';
+  String _sort = 'modNew';
   String? _errorMessage;
   List<ExcelFolderModel> _selectedFolders = const [];
 
@@ -56,8 +66,17 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
   void initState() {
     super.initState();
     _loadRecent();
+    _loadSort();
     _loadSelectedFolders();
     _refreshDiscovery();
+  }
+
+  Future<void> _loadSort() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() => _sort = prefs.getString(kExcelSortPrefKey) ?? 'modNew');
+    } catch (_) {}
   }
 
   @override
@@ -252,49 +271,6 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
     );
   }
 
-  Future<void> _onOpenFilePressed() async {
-    lightHaptic();
-    if (_openingFile) return;
-    setState(() {
-      _openingFile = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final workbook = await widget.repository.pickAndOpenWorkbook();
-      if (!mounted) return;
-      setState(() => _openingFile = false);
-      if (workbook == null) {
-        // User cancelled file selection.
-        return;
-      }
-      await _refreshRecentSilently();
-      if (!mounted) return;
-      await openScreen(
-        context,
-        SpreadsheetViewerScreen(
-          title: workbook.displayTitle,
-          initialWorkbook: workbook,
-          repository: widget.repository,
-        ),
-      );
-      await _refreshRecentSilently();
-    } on ExcelReaderException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _openingFile = false;
-        _errorMessage = error.userMessage;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _openingFile = false;
-        _errorMessage =
-            'Could not open this spreadsheet. Please check that it is a valid .xlsx file.';
-      });
-    }
-  }
-
   Future<void> _openRecentFile(RecentExcelFile file) async {
     lightHaptic();
     if (_openingFile) return;
@@ -418,6 +394,185 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
     setState(() => _recentFiles = recent);
   }
 
+  Future<void> _toggleFavorite(RecentExcelFile file) async {
+    final next = !file.isFavorite;
+    try {
+      await widget.repository.setFavorite(file, next);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not save this favourite.');
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _recentFiles = [
+        for (final item in _recentFiles)
+          if (item.id == file.id) item.copyWith(isFavorite: next) else item,
+      ];
+      _discoveredFiles = [
+        for (final item in _discoveredFiles)
+          if (item.id == file.id || item.identifier == file.identifier)
+            item.copyWith(isFavorite: next)
+          else
+            item,
+      ];
+    });
+  }
+
+  Future<void> _selectSort(String value) async {
+    setState(() => _sort = value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(kExcelSortPrefKey, value);
+    } catch (_) {}
+  }
+
+  Future<void> _renameWorkbook(RecentExcelFile file) async {
+    final controller = TextEditingController(text: file.fileName);
+    final extension = file.fileName.contains('.')
+        ? file.fileName.substring(file.fileName.lastIndexOf('.'))
+        : '.xlsx';
+    String? error;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          void submit() {
+            final value = controller.text.trim();
+            if (value.isEmpty ||
+                value.startsWith('.') ||
+                RegExp(r'[\\/:*?"<>|]').hasMatch(value)) {
+              setDialogState(() => error = 'Enter a valid workbook name.');
+              return;
+            }
+            if (value.contains('.') &&
+                !value.toLowerCase().endsWith(extension.toLowerCase())) {
+              setDialogState(
+                  () => error = 'The file extension cannot be changed.');
+              return;
+            }
+            final base = value.toLowerCase().endsWith(extension.toLowerCase())
+                ? value.substring(0, value.length - extension.length)
+                : value;
+            if (base.trim().isEmpty) {
+              setDialogState(() => error = 'Enter a valid workbook name.');
+              return;
+            }
+            Navigator.pop(dialogContext, '$base$extension');
+          }
+
+          return AlertDialog(
+            title: const Text('Rename workbook'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                hintText: 'Workbook name',
+                helperText: 'The $extension extension will be preserved.',
+                errorText: error,
+              ),
+              onChanged: (_) {
+                if (error != null) setDialogState(() => error = null);
+              },
+              onSubmitted: (_) => submit(),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel')),
+              FilledButton(onPressed: submit, child: const Text('Rename')),
+            ],
+          );
+        },
+      ),
+    );
+    controller.dispose();
+    if (name == null || name == file.fileName) return;
+    try {
+      final uri = await widget.repository.renameWorkbook(file, name);
+      await widget.repository.updateRenamedWorkbook(file, name: name, uri: uri);
+      if (!mounted) return;
+      setState(() {
+        _recentFiles = [
+          for (final item in _recentFiles)
+            if (item.id == file.id)
+              item.copyWith(
+                  fileName: name, filePath: uri, identifier: uri, id: uri)
+            else
+              item,
+        ];
+        _discoveredFiles = [
+          for (final item in _discoveredFiles)
+            if (item.id == file.id || item.identifier == file.identifier)
+              item.copyWith(
+                  fileName: name, filePath: uri, identifier: uri, id: uri)
+            else
+              item,
+        ];
+      });
+      await _refreshDiscovery();
+      await _refreshRecentSilently();
+    } on ExcelReaderException catch (e) {
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted)
+        setState(() => _errorMessage = 'Could not rename this workbook.');
+    }
+  }
+
+  Future<void> _shareWorkbook(RecentExcelFile file) async {
+    try {
+      await widget.repository.shareWorkbook(file);
+    } on ExcelReaderException catch (e) {
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted)
+        setState(() => _errorMessage = 'Could not share this workbook.');
+    }
+  }
+
+  Future<void> _deleteWorkbook(RecentExcelFile file) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete workbook?'),
+        content: Text(
+            'Delete "${file.fileName}" from device storage? This cannot be undone.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kBad),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.repository.deleteWorkbook(file);
+      if (!mounted) return;
+      setState(() {
+        _recentFiles =
+            _recentFiles.where((item) => item.id != file.id).toList();
+        _discoveredFiles = _discoveredFiles
+            .where((item) =>
+                item.id != file.id && item.identifier != file.identifier)
+            .toList();
+      });
+      await _refreshDiscovery();
+    } on ExcelReaderException catch (e) {
+      if (mounted) setState(() => _errorMessage = e.userMessage);
+    } catch (_) {
+      if (mounted)
+        setState(() => _errorMessage = 'Could not delete this workbook.');
+    }
+  }
+
   void _showFileInfo(RecentExcelFile file) {
     final onSurface = onSurf(context);
     Widget row(String label, String value) => Padding(
@@ -447,12 +602,19 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               row('Name', file.fileName),
+              row(
+                  'Type',
+                  file.fileName.contains('.')
+                      ? file.fileName
+                          .substring(file.fileName.lastIndexOf('.') + 1)
+                          .toUpperCase()
+                      : 'Unknown'),
               row('Size', ExcelFileCard.formatBytes(file.sizeBytes)),
               if (file.sheetCount > 0) row('Sheets', '${file.sheetCount}'),
               if (file.modifiedMs > 0)
                 row(
                   'Modified',
-                  DateFormat('d MMM yyyy').format(
+                  DateFormat('d MMM yyyy, h:mm a').format(
                     DateTime.fromMillisecondsSinceEpoch(file.modifiedMs),
                   ),
                 ),
@@ -475,25 +637,68 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
   Widget build(BuildContext context) {
     final onSurface = onSurf(context);
     final query = _query.trim().toLowerCase();
-    final visibleFiles = query.isEmpty
-        ? _recentFiles
-        : _recentFiles
-            .where((item) => item.fileName.toLowerCase().contains(query))
-            .toList();
-    final recentKeys = {
-      for (final item in _recentFiles) item.id,
-      for (final item in _recentFiles)
-        if (item.identifier != null) item.identifier!,
-      for (final item in _recentFiles)
-        if (item.filePath != null) item.filePath!,
+    final allById = <String, RecentExcelFile>{
+      for (final item in _discoveredFiles) item.id: item,
     };
-    final visibleDiscovered = _discoveredFiles
-        .where((item) =>
-            !recentKeys.contains(item.id) &&
-            !recentKeys.contains(item.identifier) &&
-            !recentKeys.contains(item.filePath) &&
-            item.fileName.toLowerCase().contains(query))
-        .toList();
+    for (final item in _discoveredFiles) {
+      final match = _recentFiles.where((recent) =>
+          recent.id == item.id ||
+          (item.identifier != null && recent.identifier == item.identifier) ||
+          (item.filePath != null && recent.filePath == item.filePath));
+      if (match.isNotEmpty) {
+        final recent = match.first;
+        allById[item.id] = recent.copyWith(
+          id: item.id,
+          filePath: item.filePath,
+          identifier: item.identifier,
+          sizeBytes: item.sizeBytes > 0 ? item.sizeBytes : recent.sizeBytes,
+          modifiedMs: item.modifiedMs,
+          isFavorite: recent.isFavorite || item.isFavorite,
+        );
+      }
+    }
+    int byName(RecentExcelFile a, RecentExcelFile b) =>
+        a.fileName.toLowerCase().compareTo(b.fileName.toLowerCase());
+    int byModified(RecentExcelFile a, RecentExcelFile b,
+        {required bool newest}) {
+      final result = a.modifiedMs.compareTo(b.modifiedMs);
+      return newest ? -result : result;
+    }
+
+    int bySize(RecentExcelFile a, RecentExcelFile b, {required bool largest}) {
+      final result = a.sizeBytes.compareTo(b.sizeBytes);
+      return largest ? -result : result;
+    }
+
+    List<RecentExcelFile> visibleFiles;
+    if (_filter == 'recent') {
+      visibleFiles = [..._recentFiles]
+        ..sort((a, b) => b.lastOpenedMs.compareTo(a.lastOpenedMs));
+    } else {
+      visibleFiles = allById.values.toList();
+      if (_filter == 'favorites') {
+        visibleFiles = visibleFiles.where((item) => item.isFavorite).toList();
+      }
+      switch (_sort) {
+        case 'modOld':
+          visibleFiles.sort((a, b) => byModified(a, b, newest: false));
+        case 'nameAz':
+          visibleFiles.sort(byName);
+        case 'nameZa':
+          visibleFiles.sort((a, b) => byName(b, a));
+        case 'sizeBig':
+          visibleFiles.sort((a, b) => bySize(a, b, largest: true));
+        case 'sizeSmall':
+          visibleFiles.sort((a, b) => bySize(a, b, largest: false));
+        default:
+          visibleFiles.sort((a, b) => byModified(a, b, newest: true));
+      }
+    }
+    if (query.isNotEmpty) {
+      visibleFiles = visibleFiles
+          .where((item) => item.fileName.toLowerCase().contains(query))
+          .toList();
+    }
 
     return screenFrame(
       context,
@@ -501,14 +706,49 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
         children: [
           SubHeader(
             title: 'Excel Reader',
-            subtitle: _recentFiles.isEmpty
-                ? 'View .xlsx spreadsheets offline'
-                : '${_recentFiles.length} recent ${_recentFiles.length == 1 ? 'workbook' : 'workbooks'}${_selectedFolders.isEmpty ? '' : ' · ${_selectedFolders.length} folders'}',
+            subtitle:
+                '${allById.length} workbooks${_selectedFolders.isEmpty ? '' : ' · ${_selectedFolders.length} folders'}',
             actions: [
               GlassIconBtn(
                 Icons.folder_open_rounded,
                 _manageFolders,
                 color: kExcelAccent,
+              ),
+              GlassIconBtn(Icons.refresh_rounded, _refreshDiscovery),
+              PopupMenuButton<String>(
+                tooltip: 'Sort',
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF1B1636)
+                    : Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+                onSelected: _selectSort,
+                itemBuilder: (_) => [
+                  for (final entry in _excelSortLabels.entries)
+                    PopupMenuItem(
+                      value: entry.key,
+                      child: Row(children: [
+                        Icon(Icons.check_rounded,
+                            size: 18,
+                            color: _sort == entry.key
+                                ? kExcelAccent
+                                : Colors.transparent),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            entry.value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ]),
+                    ),
+                ],
+                child: Glass(
+                  radius: 16,
+                  padding: const EdgeInsets.all(11),
+                  child: Icon(Icons.sort_rounded, size: 22, color: onSurface),
+                ),
               ),
             ],
           ),
@@ -517,7 +757,7 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
             child: TextField(
               controller: _searchController,
               onChanged: (value) => setState(() => _query = value),
-              decoration: deco(context, 'Search recent spreadsheets').copyWith(
+              decoration: deco(context, 'Search workbooks').copyWith(
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: _query.isNotEmpty
                     ? IconButton(
@@ -533,103 +773,18 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-            child: Glass(
-              radius: 22,
-              padding: const EdgeInsets.all(16),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final introduction = Row(
-                    children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: kExcelAccent.withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Icon(
-                          Icons.table_chart_rounded,
-                          color: kExcelAccent,
-                          size: 26,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Read-only .xlsx viewer',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: onSurface,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Browse device storage to inspect sheets locally.',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: onSurface.withValues(alpha: 0.62),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                  final openButton = FilledButton.icon(
-                    onPressed: _openingFile ? null : _onOpenFilePressed,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: kExcelAccent,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      textStyle: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    icon: _openingFile
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.file_open_rounded, size: 18),
-                    label:
-                        Text(_openingFile ? 'Opening...' : 'Open Excel File'),
-                  );
-
-                  if (constraints.maxWidth < 360) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        introduction,
-                        const SizedBox(height: 14),
-                        openButton,
-                      ],
-                    );
-                  }
-                  return Row(
-                    children: [
-                      Expanded(child: introduction),
-                      const SizedBox(width: 10),
-                      openButton,
-                    ],
-                  );
-                },
-              ),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                _filterChip('All', 'all'),
+                const SizedBox(width: 8),
+                _filterChip('Favourites', 'favorites',
+                    icon: Icons.star_rounded),
+                const SizedBox(width: 8),
+                _filterChip('Recently Opened', 'recent',
+                    icon: Icons.history_rounded),
+              ]),
             ),
           ),
           if (_loadingRecent || _loadingDiscovery || _openingFile)
@@ -665,30 +820,27 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
                 ),
               ),
             ),
-          const SectionTitle('Recently Opened'),
           Expanded(
-            child: _loadingRecent
+            child: (_loadingRecent || _loadingDiscovery) && allById.isEmpty
                 ? const Center(
                     child: CircularProgressIndicator(color: kExcelAccent),
                   )
-                : visibleFiles.isEmpty && visibleDiscovered.isEmpty
-                    ? _loadingDiscovery
-                        ? const Center(
-                            child: CircularProgressIndicator(
-                              color: kExcelAccent,
-                            ),
-                          )
-                        : ListView(
-                            padding: const EdgeInsets.only(top: 8, bottom: 28),
-                            children: [
-                              EmptyCard(
-                                Icons.table_chart_rounded,
-                                query.isNotEmpty
-                                    ? 'No workbooks match "$_query".'
-                                    : 'No workbooks found yet. Choose folders to search, or open an Excel file.',
-                              ),
-                            ],
-                          )
+                : visibleFiles.isEmpty
+                    ? ListView(
+                        padding: const EdgeInsets.only(top: 8, bottom: 28),
+                        children: [
+                          EmptyCard(
+                            Icons.table_chart_rounded,
+                            query.isNotEmpty
+                                ? 'No workbooks match "$_query".'
+                                : _filter == 'favorites'
+                                    ? 'No favourite workbooks yet. Tap a star to save a workbook here.'
+                                    : _filter == 'recent'
+                                        ? 'No workbooks have been opened yet.'
+                                        : 'No workbooks found yet. Choose folders to search for spreadsheets.',
+                          ),
+                        ],
+                      )
                     : ListView(
                         physics: const ClampingScrollPhysics(
                           parent: AlwaysScrollableScrollPhysics(),
@@ -702,32 +854,22 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
                             ),
                           for (final item in visibleFiles)
                             ExcelFileCard(
-                              key: ValueKey('recent-${item.id}'),
+                              key: ValueKey('workbook-${item.id}'),
                               file: item,
-                              onOpen: () => _openRecentFile(item),
+                              discovered: _filter != 'recent',
+                              onOpen: () =>
+                                  _recentFiles.any((r) => r.id == item.id)
+                                      ? _openRecentFile(item)
+                                      : _openDiscoveredFile(item),
                               onInfo: () => _showFileInfo(item),
-                              onRemove: () => _removeRecent(item),
+                              onRemove: _filter == 'recent'
+                                  ? () => _removeRecent(item)
+                                  : null,
+                              onFavorite: () => _toggleFavorite(item),
+                              onRename: () => _renameWorkbook(item),
+                              onShare: () => _shareWorkbook(item),
+                              onDelete: () => _deleteWorkbook(item),
                             ),
-                          if (visibleDiscovered.isNotEmpty) ...[
-                            SectionTitle(
-                              'Available Workbooks',
-                              trailing: IconButton(
-                                tooltip: 'Refresh workbooks',
-                                onPressed: _loadingDiscovery
-                                    ? null
-                                    : _refreshDiscovery,
-                                icon: const Icon(Icons.refresh_rounded),
-                              ),
-                            ),
-                            for (final item in visibleDiscovered)
-                              ExcelFileCard(
-                                key: ValueKey('found-${item.id}'),
-                                file: item,
-                                discovered: true,
-                                onOpen: () => _openDiscoveredFile(item),
-                                onInfo: () => _showFileInfo(item),
-                              ),
-                          ],
                         ],
                       ),
           ),
@@ -735,4 +877,15 @@ class _ExcelHomeScreenState extends State<_ExcelHomeScreenContent> {
       ),
     );
   }
+
+  Widget _filterChip(String label, String value, {IconData? icon}) =>
+      ChoiceChip(
+        avatar: icon == null
+            ? null
+            : Icon(icon, size: 18, color: const Color(0xFFFFB020)),
+        label: Text(label),
+        selected: _filter == value,
+        selectedColor: kExcelAccent.withValues(alpha: 0.28),
+        onSelected: (_) => setState(() => _filter = value),
+      );
 }

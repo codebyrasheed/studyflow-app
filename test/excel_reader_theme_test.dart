@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:study_flow/features/excel_reader/excel_reader_constants.dart';
 import 'package:study_flow/features/excel_reader/models/workbook_model.dart';
 import 'package:study_flow/features/excel_reader/models/worksheet_model.dart';
 import 'package:study_flow/features/excel_reader/screens/excel_home_screen.dart';
@@ -18,129 +17,78 @@ void main() {
     ],
   );
 
-  Future<void> expectExcelTheme(
-    WidgetTester tester, {
-    required ThemeMode globalMode,
-    required Widget screen,
-  }) async {
+  testWidgets('Excel listing follows global theme changes', (tester) async {
     SharedPreferences.setMockInitialValues({});
+    var mode = ThemeMode.dark;
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData.light(useMaterial3: true),
-        darkTheme: ThemeData.dark(useMaterial3: true),
-        themeMode: globalMode,
-        home: Builder(
-          builder: (context) => Column(
-            children: [
-              Text(
-                Theme.of(context).brightness.name,
-                key: const ValueKey('global-theme-brightness'),
+      StatefulBuilder(
+        builder: (context, setState) => MaterialApp(
+          theme: ThemeData.light(useMaterial3: true),
+          darkTheme: ThemeData.dark(useMaterial3: true),
+          themeMode: mode,
+          home: Scaffold(
+            body: Column(children: [
+              TextButton(
+                onPressed: () => setState(() => mode = ThemeMode.light),
+                child: const Text('Switch theme'),
               ),
-              Expanded(child: screen),
-            ],
+              const Expanded(child: ExcelHomeScreen()),
+            ]),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    final localTheme = tester.widget<Theme>(
-      find
-          .descendant(
-            of: find.byType(screen.runtimeType),
-            matching: find.byType(Theme),
-          )
-          .first,
-    );
-    expect(localTheme.data.brightness, Brightness.light);
-    expect(localTheme.data.colorScheme.primary, kExcelAccent);
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('global-theme-brightness')))
-          .data,
-      globalMode == ThemeMode.dark ? 'dark' : 'light',
-    );
-  }
-
-  testWidgets('Excel home stays light under both global theme settings',
-      (tester) async {
-    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-      await expectExcelTheme(
-        tester,
-        globalMode: mode,
-        screen: const ExcelHomeScreen(),
-      );
-    }
+    expect(Theme.of(tester.element(find.byType(TextField))).brightness,
+        Brightness.dark);
+    await tester.tap(find.text('Switch theme'));
+    await tester.pumpAndSettle();
+    expect(Theme.of(tester.element(find.byType(TextField))).brightness,
+        Brightness.light);
   });
 
-  testWidgets('spreadsheet viewer stays light under both global themes',
-      (tester) async {
-    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-      await expectExcelTheme(
-        tester,
-        globalMode: mode,
-        screen: const SpreadsheetViewerScreen(
-          title: 'Theme',
-          initialWorkbook: workbook,
-        ),
-      );
-    }
-  });
-
-  testWidgets('spreadsheet settings remain light and describe fixed mode',
+  testWidgets('workbook viewer remains light under a dark app theme',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData.light(useMaterial3: true),
-        darkTheme: ThemeData.dark(useMaterial3: true),
-        themeMode: ThemeMode.dark,
-        home: const SpreadsheetViewerScreen(
-          title: 'Theme',
-          initialWorkbook: workbook,
-        ),
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.light(useMaterial3: true),
+      darkTheme: ThemeData.dark(useMaterial3: true),
+      themeMode: ThemeMode.dark,
+      home: const SpreadsheetViewerScreen(
+        title: 'Theme',
+        initialWorkbook: workbook,
       ),
-    );
+    ));
     await tester.pumpAndSettle();
+
+    expect(Theme.of(tester.element(find.byType(Scaffold))).brightness,
+        Brightness.light);
     await tester.tap(find.byTooltip('Viewer settings'));
     await tester.pumpAndSettle();
-
     expect(find.text('Excel Reader always uses Light Mode.'), findsOneWidget);
-    final settingsTheme = tester.widget<Theme>(
-      find
-          .ancestor(
-            of: find.text('Spreadsheet settings'),
-            matching: find.byType(Theme),
-          )
-          .first,
-    );
-    expect(settingsTheme.data.brightness, Brightness.light);
+    expect(
+        Theme.of(tester.element(find.text('Spreadsheet settings'))).brightness,
+        Brightness.light);
   });
 
-  testWidgets('Excel folders sheet remains light under global dark mode',
+  testWidgets('Excel folders sheet follows the global dark theme',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData.light(useMaterial3: true),
-        darkTheme: ThemeData.dark(useMaterial3: true),
-        themeMode: ThemeMode.dark,
-        home: const ExcelHomeScreen(),
-      ),
-    );
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.light(useMaterial3: true),
+      darkTheme: ThemeData.dark(useMaterial3: true),
+      themeMode: ThemeMode.dark,
+      home: const ExcelHomeScreen(),
+    ));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.folder_open_rounded));
     await tester.pumpAndSettle();
 
-    final foldersTheme = tester.widget<Theme>(
-      find
-          .ancestor(
-            of: find.text('Excel folders'),
-            matching: find.byType(Theme),
-          )
-          .first,
+    expect(
+      Theme.of(tester.element(find.text('Excel folders'))).brightness,
+      Brightness.dark,
     );
-    expect(foldersTheme.data.brightness, Brightness.light);
     expect(find.text('Choose folder'), findsOneWidget);
   });
 }

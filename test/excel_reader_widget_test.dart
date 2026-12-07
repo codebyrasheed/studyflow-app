@@ -186,8 +186,11 @@ void main() {
 
     expect(find.byType(ExcelHomeScreen), findsOneWidget);
     expect(find.text('Excel Reader'), findsOneWidget);
-    expect(find.text('Open Excel File'), findsOneWidget);
+    expect(find.text('Open Excel File'), findsNothing);
+    expect(find.text('All'), findsOneWidget);
+    expect(find.text('Favourites'), findsOneWidget);
     expect(find.text('Recently Opened'), findsOneWidget);
+    expect(find.byIcon(Icons.folder_open_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -214,6 +217,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('Recently Opened'));
+    await tester.pumpAndSettle();
     expect(find.text('Campus_Grades'), findsOneWidget);
 
     // Search recent spreadsheets.
@@ -226,11 +231,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Campus_Grades'), findsOneWidget);
 
-    // Cancelled file selection leaves list intact without errors.
-    await tester.tap(find.text('Open Excel File'));
-    await tester.pumpAndSettle();
-    expect(find.text('Campus_Grades'), findsOneWidget);
-
     // Missing file prompts user cleanly and allows removal.
     await tester.tap(find.text('Campus_Grades'));
     await tester.pumpAndSettle();
@@ -239,7 +239,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Campus_Grades'), findsNothing);
-    expect(find.textContaining('No workbooks found yet'), findsOneWidget);
+    expect(find.textContaining('No workbooks have been opened yet'),
+        findsOneWidget);
 
     // Verify SharedPreferences only held metadata, never cell data.
     final prefs = await SharedPreferences.getInstance();
@@ -298,20 +299,38 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('duplicate'), findsOneWidget);
-    expect(find.text('Available Workbooks'), findsOneWidget);
     expect(find.text('draft'), findsOneWidget);
-    expect(find.text('2 KB · Modified 1 Jan 1970'), findsOneWidget);
+    expect(find.textContaining('2 KB · Modified 1 Jan 1970'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'draft');
     await tester.pumpAndSettle();
     expect(find.text('duplicate'), findsNothing);
     expect(find.text('draft'), findsNWidgets(2));
   });
 
-  testWidgets('Open Excel File opens the selected workbook in the viewer',
+  testWidgets('favourites persist and sorting applies to discovered files',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final repository = _StubExcelRepository(
-      onPick: () async => _sampleWorkbook(),
+      onDiscover: () async => const [
+        RecentExcelFile(
+          id: 'z.xlsx',
+          fileName: 'zulu.xlsx',
+          filePath: '/storage/zulu.xlsx',
+          identifier: 'z.xlsx',
+          sizeBytes: 20,
+          lastOpenedMs: 0,
+          modifiedMs: 200,
+        ),
+        RecentExcelFile(
+          id: 'a.xlsx',
+          fileName: 'Alpha.xlsx',
+          filePath: '/storage/Alpha.xlsx',
+          identifier: 'a.xlsx',
+          sizeBytes: 100,
+          lastOpenedMs: 0,
+          modifiedMs: 100,
+        ),
+      ],
     );
     tester.view.physicalSize = const Size(600, 1600);
     tester.view.devicePixelRatio = 1;
@@ -323,12 +342,46 @@ void main() {
       home: ExcelHomeScreen(repository: repository),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Open Excel File'));
-    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('zulu')).dy,
+      lessThan(tester.getTopLeft(find.text('Alpha')).dy),
+    );
 
-    expect(find.byType(SpreadsheetViewerScreen), findsOneWidget);
-    expect(find.text('Campus_Grades'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Add to favourites').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Favourites'));
+    await tester.pumpAndSettle();
+    expect(find.text('zulu'), findsOneWidget);
+    expect(find.text('Alpha'), findsNothing);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList(kExcelFavoritesPrefKey), contains('z.xlsx'));
+
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+    Future<void> chooseSort(String label) async {
+      await tester.tap(find.byIcon(Icons.sort_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    for (final testCase in [
+      ('Last Modified — Oldest First', 'Alpha'),
+      ('Name — A to Z', 'Alpha'),
+      ('Name — Z to A', 'zulu'),
+      ('Size — Largest First', 'Alpha'),
+      ('Size — Smallest First', 'zulu'),
+    ]) {
+      await chooseSort(testCase.$1);
+      final expectedTop = testCase.$2;
+      final other = expectedTop == 'Alpha' ? 'zulu' : 'Alpha';
+      expect(
+        tester.getTopLeft(find.text(expectedTop)).dy,
+        lessThan(tester.getTopLeft(find.text(other)).dy),
+        reason: testCase.$1,
+      );
+    }
   });
 
   testWidgets(

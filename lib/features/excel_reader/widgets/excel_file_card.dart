@@ -11,6 +11,10 @@ class ExcelFileCard extends StatelessWidget {
   final VoidCallback onOpen;
   final VoidCallback? onInfo;
   final VoidCallback? onRemove;
+  final VoidCallback onFavorite;
+  final VoidCallback onRename;
+  final VoidCallback onShare;
+  final VoidCallback onDelete;
   final bool discovered;
 
   const ExcelFileCard({
@@ -19,6 +23,10 @@ class ExcelFileCard extends StatelessWidget {
     required this.onOpen,
     this.onInfo,
     this.onRemove,
+    required this.onFavorite,
+    required this.onRename,
+    required this.onShare,
+    required this.onDelete,
     this.discovered = false,
   });
 
@@ -109,42 +117,45 @@ class ExcelFileCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (onInfo != null || onRemove != null)
-                  PopupMenuButton<String>(
-                    tooltip: 'More options',
-                    icon: Icon(
-                      Icons.more_vert_rounded,
-                      color: onSurface.withValues(alpha: 0.55),
-                    ),
-                    color: isDark ? const Color(0xFF1B1636) : Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    onSelected: (value) {
-                      if (value == 'info') onInfo?.call();
-                      if (value == 'remove') onRemove?.call();
-                    },
-                    itemBuilder: (_) => [
-                      if (onInfo != null)
-                        const PopupMenuItem(
-                          value: 'info',
-                          child: Text('Information'),
-                        ),
-                      if (onRemove != null)
-                        const PopupMenuItem(
-                          value: 'remove',
-                          child: Text('Remove from recent'),
-                        ),
-                    ],
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.only(right: 10),
-                    child: Icon(
-                      Icons.chevron_right_rounded,
-                      color: onSurface.withValues(alpha: 0.45),
-                    ),
+                IconButton(
+                  tooltip: file.isFavorite
+                      ? 'Remove from favourites'
+                      : 'Add to favourites',
+                  onPressed: onFavorite,
+                  icon: Icon(
+                    file.isFavorite
+                        ? Icons.star_rounded
+                        : Icons.star_outline_rounded,
+                    color: file.isFavorite
+                        ? const Color(0xFFFFB020)
+                        : onSurface.withValues(alpha: 0.52),
                   ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'More options',
+                  icon: Icon(Icons.more_vert_rounded,
+                      color: onSurface.withValues(alpha: 0.55)),
+                  color: isDark ? const Color(0xFF1B1636) : Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
+                  onSelected: (value) {
+                    if (value == 'rename') onRename();
+                    if (value == 'share') onShare();
+                    if (value == 'info') onInfo?.call();
+                    if (value == 'delete') onDelete();
+                    if (value == 'remove') onRemove?.call();
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                    const PopupMenuItem(value: 'share', child: Text('Share')),
+                    const PopupMenuItem(
+                        value: 'info', child: Text('Information')),
+                    const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                    if (onRemove != null)
+                      const PopupMenuItem(
+                          value: 'remove', child: Text('Remove from recent')),
+                  ],
+                ),
               ],
             ),
           ),

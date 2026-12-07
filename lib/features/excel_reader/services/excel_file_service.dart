@@ -2,8 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../excel_reader_constants.dart';
+import '../models/workbook_model.dart';
 import 'excel_folder_service.dart';
 
 /// Categories of user-facing file-access and validation failures.
@@ -136,6 +138,112 @@ class ExcelFileService {
       sizeBytes: bytes.length,
       bytes: bytes,
     );
+  }
+
+  Future<String> renameWorkbook(
+      RecentExcelFile workbook, String newName) async {
+    final source = workbook.filePath;
+    if (source == null || source.isEmpty)
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'This workbook has no writable file reference. Select it from an accessible folder and try again.',
+      );
+    if (source.startsWith('content://')) {
+      try {
+        final renamed = await _folderService.renameDocument(source, newName);
+        if (renamed.isEmpty)
+          throw StateError('Provider returned no renamed URI.');
+        return renamed;
+      } catch (_) {
+        throw const ExcelReaderException(
+          ExcelReaderErrorKind.missingOrInaccessible,
+          'This storage provider does not allow this workbook to be renamed, or access was revoked.',
+        );
+      }
+    }
+    final parsed = Uri.tryParse(source);
+    final path = parsed?.scheme == 'file' ? parsed!.toFilePath() : source;
+    final oldFile = File(path);
+    final target = File('${oldFile.parent.path}/$newName');
+    try {
+      if (!await oldFile.exists())
+        throw const FileSystemException('Missing file');
+      if (target.path != oldFile.path && await target.exists()) {
+        throw const ExcelReaderException(
+          ExcelReaderErrorKind.unexpected,
+          'A workbook with that name already exists in this folder.',
+        );
+      }
+      return (await oldFile.rename(target.path)).path;
+    } on ExcelReaderException {
+      rethrow;
+    } on FileSystemException {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'Could not rename this workbook. Check that StudyFlow still has write access.',
+      );
+    }
+  }
+
+  Future<void> deleteWorkbook(RecentExcelFile workbook) async {
+    final source = workbook.filePath;
+    if (source == null || source.isEmpty)
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'This workbook has no accessible file reference.',
+      );
+    if (source.startsWith('content://')) {
+      try {
+        final deleted = await _folderService.deleteDocument(source);
+        if (!deleted) throw StateError('Provider did not delete the workbook.');
+        return;
+      } catch (_) {
+        throw const ExcelReaderException(
+          ExcelReaderErrorKind.missingOrInaccessible,
+          'This storage provider does not allow this workbook to be deleted, or access was revoked.',
+        );
+      }
+    }
+    final parsed = Uri.tryParse(source);
+    final path = parsed?.scheme == 'file' ? parsed!.toFilePath() : source;
+    try {
+      await File(path).delete();
+    } on FileSystemException {
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'Could not delete this workbook. Check that StudyFlow still has write access.',
+      );
+    }
+  }
+
+  Future<void> shareWorkbook(RecentExcelFile workbook) async {
+    final source = workbook.filePath;
+    if (source == null || source.isEmpty)
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'This workbook has no accessible file reference.',
+      );
+    if (source.startsWith('content://') && _folderService.isAndroid) {
+      try {
+        final shared =
+            await _folderService.shareDocument(source, workbook.fileName);
+        if (!shared) throw StateError('Native share action did not start.');
+        return;
+      } catch (_) {
+        throw const ExcelReaderException(
+          ExcelReaderErrorKind.missingOrInaccessible,
+          'Could not share this workbook. The storage provider may have revoked access.',
+        );
+      }
+    }
+    final parsed = Uri.tryParse(source);
+    final path = parsed?.scheme == 'file' ? parsed!.toFilePath() : source;
+    if (!await File(path).exists())
+      throw const ExcelReaderException(
+        ExcelReaderErrorKind.missingOrInaccessible,
+        'This workbook is no longer available.',
+      );
+    await Share.shareXFiles([XFile(path, name: workbook.fileName)]);
   }
 
   /// Loads and validates a previously referenced local spreadsheet path.

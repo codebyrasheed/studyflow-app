@@ -45,6 +45,24 @@ class ExcelFolderService {
     return Map<String, dynamic>.from(result);
   }
 
+  Future<String> renameDocument(String uri, String name) async =>
+      await _channel.invokeMethod<String>('renameExcelDocument', {
+        'uri': uri,
+        'name': name,
+      }) ??
+      '';
+
+  Future<bool> deleteDocument(String uri) async =>
+      await _channel.invokeMethod<bool>('deleteExcelDocument', {'uri': uri}) ??
+      false;
+
+  Future<bool> shareDocument(String uri, String name) async =>
+      await _channel.invokeMethod<bool>('shareExcelDocument', {
+        'uri': uri,
+        'name': name,
+      }) ??
+      false;
+
   Future<List<Map<String, dynamic>>> scanSharedXlsx() async =>
       _rows('scanExcelMediaStore');
 

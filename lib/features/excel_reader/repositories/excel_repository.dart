@@ -178,9 +178,108 @@ class ExcelRepository {
         ),
       );
     }
-    return unique.values.toList()
+    final favorites = await loadFavoriteIds();
+    return unique.values
+        .map((item) => item.copyWith(
+            isFavorite: favorites.contains(item.id) ||
+                (item.identifier != null &&
+                    favorites.contains(item.identifier)) ||
+                (item.filePath != null && favorites.contains(item.filePath))))
+        .toList()
       ..sort((a, b) => b.modifiedMs.compareTo(a.modifiedMs));
   }
+
+  Future<Set<String>> loadFavoriteIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (prefs.getStringList(kExcelFavoritesPrefKey) ?? const <String>[])
+          .toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  Future<void> setFavorite(RecentExcelFile file, bool favorite) async {
+    final prefs = await SharedPreferences.getInstance();
+    final ids =
+        (prefs.getStringList(kExcelFavoritesPrefKey) ?? <String>[]).toSet();
+    final keys = <String>{
+      file.id,
+      if (file.identifier != null) file.identifier!,
+      if (file.filePath != null) file.filePath!,
+    };
+    if (favorite) {
+      ids.addAll(keys);
+    } else {
+      ids.removeAll(keys);
+    }
+    await prefs.setStringList(kExcelFavoritesPrefKey, ids.toList());
+    final recents = await loadRecentFiles();
+    if (recents.any((item) => item.id == file.id)) {
+      final updated = recents
+          .map((item) =>
+              item.id == file.id ? item.copyWith(isFavorite: favorite) : item)
+          .toList();
+      await prefs.setString(kExcelRecentFilesPrefKey,
+          jsonEncode(updated.map((item) => item.toJson()).toList()));
+    }
+  }
+
+  Future<void> removeWorkbookReferences(RecentExcelFile file) async {
+    await removeRecentFile(file.id);
+    final ids = await loadFavoriteIds();
+    ids.remove(file.id);
+    if (file.identifier != null) ids.remove(file.identifier);
+    if (file.filePath != null) ids.remove(file.filePath);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(kExcelFavoritesPrefKey, ids.toList());
+  }
+
+  Future<void> updateRenamedWorkbook(
+    RecentExcelFile previous, {
+    required String name,
+    required String uri,
+  }) async {
+    final nextId = uri;
+    final renamed = previous.copyWith(
+      id: nextId,
+      fileName: name,
+      filePath: uri,
+      identifier: uri,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    final recents = await loadRecentFiles();
+    if (recents.any((item) => item.id == previous.id)) {
+      final next = [
+        renamed,
+        ...recents.where((item) => item.id != previous.id)
+      ];
+      await prefs.setString(kExcelRecentFilesPrefKey,
+          jsonEncode(next.map((item) => item.toJson()).toList()));
+    }
+    final favorites = await loadFavoriteIds();
+    var wasFavorite = false;
+    for (final key in {
+      previous.id,
+      if (previous.identifier != null) previous.identifier!,
+      if (previous.filePath != null) previous.filePath!,
+    }) {
+      wasFavorite = favorites.remove(key) || wasFavorite;
+    }
+    if (wasFavorite) favorites.addAll({renamed.id, renamed.identifier!, uri});
+    await prefs.setStringList(kExcelFavoritesPrefKey, favorites.toList());
+  }
+
+  Future<String> renameWorkbook(RecentExcelFile file, String newName) async =>
+      _fileService.renameWorkbook(file, newName);
+
+  Future<void> deleteWorkbook(RecentExcelFile file) async {
+    await _fileService.deleteWorkbook(file);
+    await removeWorkbookReferences(file);
+  }
+
+  Future<void> shareWorkbook(RecentExcelFile file) =>
+      _fileService.shareWorkbook(file);
 
   Future<List<ExcelFolderModel>> _readSavedExcelFolders(
     SharedPreferences prefs,
@@ -265,7 +364,7 @@ class ExcelRepository {
       identifier: source.identifier,
     );
 
-    await recordRecentWorkbook(workbook);
+    await recordRecentWorkbook(workbook, sourceMetadata: recent);
     return workbook;
   }
 
@@ -286,19 +385,41 @@ class ExcelRepository {
         }
       }
       items.sort((a, b) => b.lastOpenedMs.compareTo(a.lastOpenedMs));
-      return items;
+      final favorites = await loadFavoriteIds();
+      return items
+          .map((item) => item.copyWith(
+                isFavorite: item.isFavorite ||
+                    favorites.contains(item.id) ||
+                    (item.identifier != null &&
+                        favorites.contains(item.identifier)) ||
+                    (item.filePath != null &&
+                        favorites.contains(item.filePath)),
+              ))
+          .toList();
     } catch (_) {
       return const [];
     }
   }
 
   /// Records or updates lightweight metadata for [workbook] in recent files.
-  Future<void> recordRecentWorkbook(WorkbookModel workbook) async {
+  Future<void> recordRecentWorkbook(
+    WorkbookModel workbook, {
+    RecentExcelFile? sourceMetadata,
+  }) async {
     final id = _identityFor(
       fileName: workbook.fileName,
       filePath: workbook.filePath,
       identifier: workbook.identifier,
     );
+    final priorEntries = await loadRecentFiles();
+    RecentExcelFile? previous;
+    for (final item in priorEntries) {
+      if (item.id == id) {
+        previous = item;
+        break;
+      }
+    }
+    final favorites = await loadFavoriteIds();
     final entry = RecentExcelFile(
       id: id,
       fileName: workbook.fileName,
@@ -307,6 +428,10 @@ class ExcelRepository {
       sizeBytes: workbook.sizeBytes,
       lastOpenedMs: DateTime.now().millisecondsSinceEpoch,
       sheetCount: workbook.worksheets.length,
+      modifiedMs: sourceMetadata?.modifiedMs ?? previous?.modifiedMs ?? 0,
+      isFavorite: favorites.contains(id) ||
+          (workbook.identifier != null &&
+              favorites.contains(workbook.identifier)),
     );
 
     try {

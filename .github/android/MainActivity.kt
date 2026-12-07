@@ -159,6 +159,26 @@ class MainActivity : FlutterActivity() {
                         if (uri == null) result.error("invalid_uri", "Document URI is missing.", null)
                         else runWorker(result) { readExcelDocument(uri) }
                     }
+                    "renameExcelDocument" -> {
+                        val uri = call.argument<String>("uri")
+                        val name = call.argument<String>("name")
+                        if (uri == null || name == null) {
+                            result.error("invalid_arguments", "Workbook URI or name is missing.", null)
+                        } else {
+                            runWorker(result) { renameExcelDocument(uri, name) }
+                        }
+                    }
+                    "deleteExcelDocument" -> {
+                        val uri = call.argument<String>("uri")
+                        if (uri == null) result.error("invalid_uri", "Workbook URI is missing.", null)
+                        else runWorker(result) { deleteExcelDocument(uri) }
+                    }
+                    "shareExcelDocument" -> {
+                        val uri = call.argument<String>("uri")
+                        val name = call.argument<String>("name") ?: "Workbook.xlsx"
+                        if (uri == null) result.error("invalid_uri", "Workbook URI is missing.", null)
+                        else shareExcelDocument(uri, name, result)
+                    }
                     "scanExcelMediaStore" -> runWorker(result) { scanExcelMediaStore() }
                     "scanExcelSelectedFolders" -> {
                         val uris = call.argument<List<String>>("uris") ?: emptyList()
@@ -807,6 +827,79 @@ class MainActivity : FlutterActivity() {
         val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IOException("The document provider no longer grants access.")
         return metadata + ("bytes" to bytes)
+    }
+
+    private fun renameExcelDocument(value: String, displayName: String): String {
+        val uri = Uri.parse(value)
+        val renamed = if (DocumentsContract.isDocumentUri(this, uri)) {
+            ensureExcelRenameTargetIsAvailable(uri, displayName)
+            DocumentsContract.renameDocument(contentResolver, uri, displayName)
+        } else {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            }
+            if (contentResolver.update(uri, values, null, null) > 0) uri else null
+        }
+        return renamed?.toString()
+            ?: throw IOException("The storage provider does not allow this workbook to be renamed.")
+    }
+
+    private fun ensureExcelRenameTargetIsAvailable(uri: Uri, displayName: String) {
+        val documentId = DocumentsContract.getDocumentId(uri)
+        val separator = documentId.lastIndexOf('/')
+        if (separator < 0) return // Provider-specific IDs may not expose a parent.
+        val parentId = documentId.substring(0, separator)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri, parentId)
+        contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            ),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                if (idColumn < 0 || nameColumn < 0) break
+                val siblingId = cursor.getString(idColumn) ?: continue
+                val siblingName = cursor.getString(nameColumn).orEmpty()
+                if (siblingId != documentId && siblingName.equals(displayName, ignoreCase = true)) {
+                    throw IOException("A workbook with that name already exists in this folder.")
+                }
+            }
+        } ?: throw IOException("The storage provider could not verify the rename target.")
+    }
+
+    private fun deleteExcelDocument(value: String): Boolean {
+        val uri = Uri.parse(value)
+        val deleted = if (DocumentsContract.isDocumentUri(this, uri)) {
+            DocumentsContract.deleteDocument(contentResolver, uri)
+        } else {
+            contentResolver.delete(uri, null, null) > 0
+        }
+        if (!deleted) throw IOException("The storage provider does not allow this workbook to be deleted.")
+        return true
+    }
+
+    private fun shareExcelDocument(value: String, displayName: String, result: MethodChannel.Result) {
+        runOnUiThread {
+            try {
+                val uri = Uri.parse(value)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = XLSX_MIME_TYPE
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = android.content.ClipData.newRawUri(displayName, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(send, "Share workbook"))
+                result.success(true)
+            } catch (error: Exception) {
+                result.error("share_failed", error.message ?: "Couldn't share this workbook.", null)
+            }
+        }
     }
 
     private fun scanExcelMediaStore(): List<Map<String, Any?>> {

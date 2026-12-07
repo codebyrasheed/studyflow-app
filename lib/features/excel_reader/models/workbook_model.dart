@@ -13,6 +13,7 @@ class RecentExcelFile {
   final int lastOpenedMs;
   final int modifiedMs;
   final int sheetCount;
+  final bool isFavorite;
 
   const RecentExcelFile({
     required this.id,
@@ -23,6 +24,7 @@ class RecentExcelFile {
     required this.lastOpenedMs,
     this.modifiedMs = 0,
     this.sheetCount = 0,
+    this.isFavorite = false,
   });
 
   String get displayTitle {
@@ -41,6 +43,7 @@ class RecentExcelFile {
         'lastOpenedMs': lastOpenedMs,
         if (modifiedMs > 0) 'modifiedMs': modifiedMs,
         'sheetCount': sheetCount,
+        'isFavorite': isFavorite,
       };
 
   factory RecentExcelFile.fromJson(Map<String, dynamic> json) {
@@ -59,10 +62,12 @@ class RecentExcelFile {
       lastOpenedMs: (json['lastOpenedMs'] as num?)?.toInt() ?? 0,
       modifiedMs: (json['modifiedMs'] as num?)?.toInt() ?? 0,
       sheetCount: (json['sheetCount'] as num?)?.toInt() ?? 0,
+      isFavorite: json['isFavorite'] == true,
     );
   }
 
   RecentExcelFile copyWith({
+    String? id,
     String? fileName,
     String? filePath,
     String? identifier,
@@ -70,9 +75,10 @@ class RecentExcelFile {
     int? lastOpenedMs,
     int? modifiedMs,
     int? sheetCount,
+    bool? isFavorite,
   }) =>
       RecentExcelFile(
-        id: id,
+        id: id ?? this.id,
         fileName: fileName ?? this.fileName,
         filePath: filePath ?? this.filePath,
         identifier: identifier ?? this.identifier,
@@ -80,6 +86,7 @@ class RecentExcelFile {
         lastOpenedMs: lastOpenedMs ?? this.lastOpenedMs,
         modifiedMs: modifiedMs ?? this.modifiedMs,
         sheetCount: sheetCount ?? this.sheetCount,
+        isFavorite: isFavorite ?? this.isFavorite,
       );
 }
 
