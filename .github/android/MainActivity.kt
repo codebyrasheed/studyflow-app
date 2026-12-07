@@ -3,27 +3,36 @@ package com.studyflow.study_flow
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import android.os.Bundle
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.EOFException
 import java.io.IOException
-import java.nio.ByteBuffer
+import java.io.InterruptedIOException
 import java.security.MessageDigest
 import java.util.ArrayDeque
+import java.util.LinkedHashMap
+import java.util.UUID
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
@@ -41,18 +50,33 @@ class MainActivity : FlutterActivity() {
         private const val FOLDER_URIS = "selected_folder_uris"
         private const val TAG = "StudyFlowPdfStorage"
         private const val MAX_DISCOVERED_PDFS = 50000
+        private const val PDF_CACHE_VERSION = "v2"
+        private const val PDF_CACHE_MAX_BYTES = 512L * 1024L * 1024L
+        private const val PDF_CACHE_MAX_AGE_MS = 30L * 24L * 60L * 60L * 1000L
+        private const val PDF_SEEK_CAPABILITY_CACHE_SIZE = 256
     }
 
     private val worker = Executors.newSingleThreadExecutor()
     private val incomingPdfWorker = Executors.newSingleThreadExecutor()
     private val incomingExcelWorker = Executors.newSingleThreadExecutor()
+    private val pdfCacheSessionId = UUID.randomUUID().toString().replace("-", "")
     private var pendingFolderResult: MethodChannel.Result? = null
     private var pendingExcelFolderResult: MethodChannel.Result? = null
     private var pendingExcelFileResult: MethodChannel.Result? = null
     private var eventSink: EventChannel.EventSink? = null
     private val pdfObservers = mutableListOf<ContentObserver>()
-    // Accessed only on the serialized storage worker.
+    // Cache state is accessed only on the serialized storage worker.
     private val pdfCacheLeaseCounts = HashMap<String, Int>()
+    private val pdfCacheCurrentFiles = HashMap<String, String>()
+    private val pdfCacheSourceMetadata = HashMap<String, PdfSourceMetadata>()
+    private val pdfCacheAccessChecked = HashSet<String>()
+    private val pdfUrisWithoutPositionalAccess = LinkedHashMap<String, Boolean>(16, 0.75f, true)
+    private val pdfRangeLogCounts = HashMap<String, Int>()
+    private val pdfCacheHitLogged = HashSet<String>()
+    private var pdfLastCachePruneAtMs = 0L
+    private val pdfPerformanceLoggingEnabled by lazy {
+        (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
     private val incomingPdfLock = Any()
     private val incomingExcelLock = Any()
     private val pendingIncomingPdfs = ArrayList<Map<String, Any?>>()
@@ -82,29 +106,29 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "pickPdfFolder" -> pickPdfFolder(result)
-                    "listPdfFolders" -> runWorker(result) { listPdfFolders() }
+                    "listPdfFolders" -> runPdfWorker(result) { listPdfFolders() }
                     "removePdfFolder" -> {
                         val uri = call.argument<String>("uri")
                         if (uri == null) {
                             result.error("invalid_uri", "Folder URI is missing.", null)
                         } else {
-                            runWorker(result) { removePdfFolder(uri) }
+                            runPdfWorker(result) { removePdfFolder(uri) }
                         }
                     }
-                    "scanMediaStore" -> runWorker(result) { scanMediaStore() }
-                    "scanSelectedFolders" -> runWorker(result) { scanSelectedFolders() }
+                    "scanMediaStore" -> runPdfWorker(result) { scanMediaStore() }
+                    "scanSelectedFolders" -> runPdfWorker(result) { scanSelectedFolders() }
                     "consumePendingIncomingPdfs" -> result.success(takePendingIncomingPdfs())
                     "retainPdfCache" -> {
                         val uri = call.argument<String>("uri")
                         val modified = call.argument<Number>("modified")?.toLong() ?: 0L
                         if (uri == null) result.error("invalid_uri", "PDF URI is missing.", null)
-                        else runWorker(result) { retainPdfCache(uri, modified) }
+                        else runPdfWorker(result) { retainPdfCache(uri, modified) }
                     }
                     "releasePdfCache" -> {
                         val uri = call.argument<String>("uri")
                         val modified = call.argument<Number>("modified")?.toLong() ?: 0L
                         if (uri == null) result.error("invalid_uri", "PDF URI is missing.", null)
-                        else runWorker(result) { releasePdfCache(uri, modified) }
+                        else runPdfWorker(result) { releasePdfCache(uri, modified) }
                     }
                     "readPdfRange" -> {
                         val uri = call.argument<String>("uri")
@@ -115,7 +139,7 @@ class MainActivity : FlutterActivity() {
                         if (uri == null || position == null || length == null || position < 0 || length < 0) {
                             result.error("invalid_range", "PDF byte range is invalid.", null)
                         } else {
-                            runWorker(result) {
+                            runPdfWorker(result) {
                                 readPdfRange(uri, position, length, expectedSize, modified)
                             }
                         }
@@ -124,7 +148,7 @@ class MainActivity : FlutterActivity() {
                         val uri = call.argument<String>("uri")
                         val modified = call.argument<Number>("modified")?.toLong() ?: 0L
                         if (uri == null) result.error("invalid_uri", "PDF URI is missing.", null)
-                        else runWorker(result) { getPdfSize(uri, modified) }
+                        else runPdfWorker(result) { getPdfSize(uri, modified) }
                     }
                     "renamePdf" -> {
                         val uri = call.argument<String>("uri")
@@ -132,13 +156,13 @@ class MainActivity : FlutterActivity() {
                         if (uri == null || name == null) {
                             result.error("invalid_arguments", "PDF URI or name is missing.", null)
                         } else {
-                            runWorker(result) { renamePdf(uri, name) }
+                            runPdfWorker(result) { renamePdf(uri, name) }
                         }
                     }
                     "deletePdf" -> {
                         val uri = call.argument<String>("uri")
                         if (uri == null) result.error("invalid_uri", "PDF URI is missing.", null)
-                        else runWorker(result) { deletePdf(uri) }
+                        else runPdfWorker(result) { deletePdf(uri) }
                     }
                     "sharePdf" -> {
                         val uri = call.argument<String>("uri")
@@ -584,6 +608,18 @@ class MainActivity : FlutterActivity() {
                 result.success(action())
             } catch (error: Exception) {
                 Log.w(TAG, "PDF storage operation failed", error)
+                result.error("pdf_storage_error", error.message ?: "Storage operation failed.", null)
+            }
+        }
+    }
+
+    private fun <T> runPdfWorker(result: MethodChannel.Result, action: () -> T) {
+        worker.execute {
+            try {
+                result.success(action())
+            } catch (error: Exception) {
+                // Avoid putting a provider URI or filename into native diagnostic logs.
+                Log.w(TAG, "PDF storage operation failed (${error.javaClass.simpleName})")
                 result.error("pdf_storage_error", error.message ?: "Storage operation failed.", null)
             }
         }
@@ -1234,22 +1270,99 @@ class MainActivity : FlutterActivity() {
         return null
     }
 
-    private fun getPdfSize(value: String, modified: Long): Long {
-        val uri = Uri.parse(value)
+    private data class PdfSourceMetadata(val size: Long, val modified: Long) {
+        val isReliable: Boolean
+            get() = size > 0 && modified > 0
+    }
+
+    private data class PdfCacheIdentity(
+        val uriKey: String,
+        val fileKey: String,
+    )
+
+    private class PositionalAccessUnsupportedException(cause: Throwable? = null) :
+        IOException("The PDF provider does not support positional reads.", cause)
+
+    private fun queryPdfSourceMetadata(uri: Uri): PdfSourceMetadata {
+        var size = 0L
+        var modified = 0L
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
                 val column = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if (cursor.moveToFirst() && column >= 0 && !cursor.isNull(column)) {
-                    val size = cursor.getLong(column)
-                    if (size > 0) return size
+                    size = cursor.getLong(column).coerceAtLeast(0L)
                 }
             }
         } catch (_: Exception) {
-            // Fall back to the descriptor size below.
+            // Size is optional; some document providers expose only a stream.
         }
-        val descriptorSize = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: 0L
-        if (descriptorSize > 0) return descriptorSize
-        return cachePdfForRandomAccess(uri, -1L, modified).length()
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val column = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                if (cursor.moveToFirst() && column >= 0 && !cursor.isNull(column)) {
+                    modified = cursor.getLong(column).coerceAtLeast(0L)
+                }
+            }
+        } catch (_: Exception) {
+            // Last-modified metadata is optional and varies by provider.
+        }
+        if (modified <= 0 && uri.authority?.equals("media", ignoreCase = true) == true) {
+            try {
+                contentResolver.query(
+                    uri,
+                    arrayOf(MediaStore.MediaColumns.DATE_MODIFIED),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    val column = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                    if (cursor.moveToFirst() && column >= 0 && !cursor.isNull(column)) {
+                        val seconds = cursor.getLong(column).coerceAtLeast(0L)
+                        modified = if (seconds > 0) seconds * 1000L else 0L
+                    }
+                }
+            } catch (_: Exception) {
+                // MediaStore's timestamp is also optional.
+            }
+        }
+        if (size <= 0) {
+            try {
+                size = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }?.coerceAtLeast(0L) ?: 0L
+            } catch (_: Exception) {
+                // A stream-only provider may not offer a descriptor.
+            }
+        }
+        return PdfSourceMetadata(size, modified)
+    }
+
+    private fun getPdfSize(value: String, modifiedHint: Long): Long {
+        val uri = Uri.parse(value)
+        val uriKey = pdfUriKey(uri)
+        val debug = pdfPerformanceLoggingEnabled
+        val started = if (debug) SystemClock.elapsedRealtime() else 0L
+        val metadata = queryPdfSourceMetadata(uri)
+        pdfCacheSourceMetadata[uriKey] = metadata
+        if (metadata.size > 0) {
+            if (debug) {
+                pdfDebug(uriKey, "size_lookup", "source=metadata elapsedMs=${SystemClock.elapsedRealtime() - started}")
+            }
+            return metadata.size
+        }
+        val cache = cachePdfForRandomAccess(uri, -1L, modifiedHint, metadata)
+        if (debug) {
+            pdfDebug(
+                uriKey,
+                "size_lookup",
+                "source=cache elapsedMs=${SystemClock.elapsedRealtime() - started} bytes=${cache.length()}",
+            )
+        }
+        return cache.length()
     }
 
     private fun readPdfRange(
@@ -1257,77 +1370,396 @@ class MainActivity : FlutterActivity() {
         position: Long,
         length: Int,
         expectedSize: Long,
-        modified: Long,
+        modifiedHint: Long,
     ): ByteArray {
-        if (length > 4 * 1024 * 1024) throw IOException("PDF range is too large.")
+        if (position < 0 || length < 0 || length > 4 * 1024 * 1024) {
+            throw IOException("The requested PDF byte range is invalid.")
+        }
+        if (position > Long.MAX_VALUE - length) throw IOException("The requested PDF byte range overflows.")
+        if (expectedSize > 0 && position > expectedSize) throw IOException("The requested PDF range is past EOF.")
+        val wantedLength = if (expectedSize > 0) {
+            minOf(length.toLong(), expectedSize - position).toInt()
+        } else {
+            length
+        }
+        if (wantedLength == 0) return ByteArray(0)
+
         val uri = Uri.parse(value)
-        try {
-            contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
-                FileInputStream(descriptor.fileDescriptor).use { input ->
-                    val channel = input.channel
-                    channel.position(position)
-                    val buffer = ByteBuffer.allocate(length)
-                    while (buffer.hasRemaining()) {
-                        val count = channel.read(buffer)
-                        if (count <= 0) break
-                    }
-                    return buffer.array().copyOf(buffer.position())
+        val uriKey = pdfUriKey(uri)
+        val debug = pdfPerformanceLoggingEnabled
+        val rangeNumber = if (debug) (pdfRangeLogCounts[uriKey] ?: 0) + 1 else 0
+        if (debug) pdfRangeLogCounts[uriKey] = rangeNumber
+        if (pdfUrisWithoutPositionalAccess[uriKey] != true) {
+            val started = if (debug) SystemClock.elapsedRealtime() else 0L
+            try {
+                val bytes = readPdfRangeDirect(uri, position, wantedLength)
+                if (debug && (rangeNumber <= 4 || rangeNumber % 25 == 0)) {
+                    pdfDebug(
+                        uriKey,
+                        "range_read",
+                        "path=direct sample=$rangeNumber bytes=${bytes.size} elapsedMs=${SystemClock.elapsedRealtime() - started}",
+                    )
                 }
-            } ?: throw IOException("The PDF provider returned no file descriptor.")
+                return bytes
+            } catch (unsupported: PositionalAccessUnsupportedException) {
+                pdfUrisWithoutPositionalAccess[uriKey] = true
+                if (pdfUrisWithoutPositionalAccess.size > PDF_SEEK_CAPABILITY_CACHE_SIZE) {
+                    val oldestKey = pdfUrisWithoutPositionalAccess.entries.iterator().next().key
+                    pdfUrisWithoutPositionalAccess.remove(oldestKey)
+                }
+                if (debug) {
+                    pdfDebug(
+                        uriKey,
+                        "direct_read_unsupported",
+                        "fallback=cache elapsedMs=${SystemClock.elapsedRealtime() - started}",
+                    )
+                }
+            }
+        }
+
+        val fallbackStarted = if (debug) SystemClock.elapsedRealtime() else 0L
+        val cache = cachePdfForRandomAccess(uri, expectedSize, modifiedHint)
+        val bytes = readPdfCacheRange(cache, position, wantedLength, expectedSize)
+        if (debug && (rangeNumber <= 4 || rangeNumber % 25 == 0)) {
+            pdfDebug(
+                uriKey,
+                "range_read",
+                "path=cache sample=$rangeNumber bytes=${bytes.size} elapsedMs=${SystemClock.elapsedRealtime() - fallbackStarted}",
+            )
+        }
+        return bytes
+    }
+
+    private fun readPdfRangeDirect(uri: Uri, position: Long, length: Int): ByteArray {
+        val descriptor = try {
+            contentResolver.openFileDescriptor(uri, "r")
+        } catch (error: FileNotFoundException) {
+            if (canReadPdfStream(uri)) throw PositionalAccessUnsupportedException(error)
+            throw IOException("The PDF provider couldn't open the document.")
+        } catch (error: UnsupportedOperationException) {
+            throw PositionalAccessUnsupportedException(error)
+        } ?: throw PositionalAccessUnsupportedException()
+
+        try {
+            descriptor.use { pfd ->
+                val bytes = ByteArray(length)
+                var offset = 0
+                while (offset < length) {
+                    if (Thread.currentThread().isInterrupted) {
+                        throw InterruptedIOException("PDF range read was interrupted.")
+                    }
+                    val count = try {
+                        Os.pread(pfd.fileDescriptor, bytes, offset, length - offset, position + offset)
+                    } catch (error: ErrnoException) {
+                        when (error.errno) {
+                            OsConstants.EINTR -> continue
+                            OsConstants.ESPIPE -> throw PositionalAccessUnsupportedException(error)
+                            else -> throw IOException("Couldn't read the requested PDF range.", error)
+                        }
+                    }
+                    if (count <= 0) throw EOFException("The PDF ended before the requested range was read.")
+                    offset += count
+                }
+                return bytes
+            }
+        } catch (error: UnsupportedOperationException) {
+            throw PositionalAccessUnsupportedException(error)
+        } finally {
+            // ParcelFileDescriptor.use closes the descriptor on every path.
+        }
+    }
+
+    private fun canReadPdfStream(uri: Uri): Boolean {
+        return try {
+            val input = contentResolver.openInputStream(uri) ?: return false
+            input.use { it.read() >= 0 }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun readPdfCacheRange(
+        cache: File,
+        position: Long,
+        length: Int,
+        expectedSize: Long,
+    ): ByteArray {
+        val actualSize = cache.length()
+        if (expectedSize > 0 && actualSize != expectedSize) {
+            throw IOException("The cached PDF size no longer matches the source.")
+        }
+        if (position > actualSize) throw IOException("The requested PDF range is past EOF.")
+        val wantedLength = minOf(length.toLong(), actualSize - position).toInt()
+        if (wantedLength == 0) return ByteArray(0)
+        return java.io.RandomAccessFile(cache, "r").use { file ->
+            file.seek(position)
+            val bytes = ByteArray(wantedLength)
+            try {
+                file.readFully(bytes)
+            } catch (error: EOFException) {
+                throw IOException("The cached PDF ended before the requested range was read.", error)
+            }
+            bytes
+        }
+    }
+
+    private fun cachePdfForRandomAccess(
+        uri: Uri,
+        expectedSize: Long,
+        modifiedHint: Long,
+        sourceMetadata: PdfSourceMetadata? = null,
+    ): File {
+        val uriKey = pdfUriKey(uri)
+        val metadata = sourceMetadata ?: pdfCacheSourceMetadata[uriKey] ?: run {
+            queryPdfSourceMetadata(uri).also { pdfCacheSourceMetadata[uriKey] = it }
+        }
+        if (expectedSize > 0 && metadata.size > 0 && expectedSize != metadata.size) {
+            throw IOException("The PDF changed after it was discovered. Reopen the document.")
+        }
+        val identity = pdfCacheIdentity(uri, metadata, expectedSize, modifiedHint)
+        val directory = File(cacheDir, "pdf-reader")
+        if (!directory.exists() && !directory.mkdirs()) throw IOException("Couldn't create the PDF cache.")
+
+        val destination = File(directory, "${identity.fileKey}.pdf")
+        if (isValidPdfCache(destination, expectedSize, metadata.size)) {
+            ensurePdfSourceAccessible(uri, identity.uriKey, metadata)
+            destination.setLastModified(System.currentTimeMillis())
+            pdfCacheCurrentFiles[identity.uriKey] = destination.name
+            if (pdfPerformanceLoggingEnabled && pdfCacheHitLogged.add(identity.uriKey)) {
+                pdfDebug(identity.uriKey, "cache_hit", "bytes=${destination.length()}")
+            }
+            prunePdfCacheDirectory(directory, identity.uriKey, destination.name)
+            return destination
+        }
+        prunePdfCacheDirectory(directory, identity.uriKey, destination.name, force = true)
+        if (destination.exists()) {
+            if (isPdfUriLeased(identity.uriKey)) {
+                throw IOException("An active reader is using an invalid PDF cache entry.")
+            }
+            if (!destination.delete()) throw IOException("Couldn't replace an invalid PDF cache entry.")
+        }
+
+        val temporary = File(directory, "${identity.fileKey}.${UUID.randomUUID()}.part")
+        val debug = pdfPerformanceLoggingEnabled
+        val started = if (debug) SystemClock.elapsedRealtime() else 0L
+        var copiedBytes = 0L
+        try {
+            val input = contentResolver.openInputStream(uri)
+                ?: throw IOException("The PDF provider no longer grants access.")
+            input.use { source ->
+                FileOutputStream(temporary).use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) {
+                            throw InterruptedIOException("PDF cache creation was interrupted.")
+                        }
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        output.write(buffer, 0, count)
+                        copiedBytes += count
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (expectedSize > 0 && copiedBytes != expectedSize) {
+                throw IOException("The PDF copy was incomplete; expected $expectedSize bytes and received $copiedBytes.")
+            }
+            if (metadata.size > 0 && copiedBytes != metadata.size) {
+                throw IOException("The PDF changed while it was being cached.")
+            }
+            if (metadata.size > 0 || metadata.modified > 0) {
+                val afterCopy = queryPdfSourceMetadata(uri)
+                val sizeChanged = metadata.size > 0 && afterCopy.size != metadata.size
+                val modifiedChanged = metadata.modified > 0 && afterCopy.modified != metadata.modified
+                if (sizeChanged || modifiedChanged) {
+                    throw IOException("The PDF changed while it was being cached.")
+                }
+            }
+            if (destination.exists() && !destination.delete()) {
+                throw IOException("Couldn't replace the existing PDF cache entry.")
+            }
+            try {
+                // Both files are in the same cache directory, so rename publishes only a complete copy.
+                Os.rename(temporary.absolutePath, destination.absolutePath)
+            } catch (error: ErrnoException) {
+                throw IOException("Couldn't publish the completed PDF cache entry.", error)
+            }
+            pdfCacheAccessChecked.add(identity.uriKey)
+            destination.setLastModified(System.currentTimeMillis())
+            pdfCacheCurrentFiles[identity.uriKey] = destination.name
+            prunePdfCacheDirectory(directory, identity.uriKey, destination.name, force = true)
+            if (debug) {
+                pdfDebug(
+                    identity.uriKey,
+                    "cache_copy_complete",
+                    "bytes=$copiedBytes elapsedMs=${SystemClock.elapsedRealtime() - started} validated=${metadata.isReliable}",
+                )
+            }
+            return destination
         } catch (error: Exception) {
-            val cache = cachePdfForRandomAccess(uri, expectedSize, modified)
-            java.io.RandomAccessFile(cache, "r").use { file ->
-                if (position >= file.length()) return ByteArray(0)
-                file.seek(position)
-                val data = ByteArray(minOf(length.toLong(), file.length() - position).toInt())
-                val count = file.read(data)
-                return if (count < data.size) data.copyOf(maxOf(count, 0)) else data
+            if (debug) {
+                pdfDebug(
+                    identity.uriKey,
+                    "cache_copy_failed",
+                    "elapsedMs=${SystemClock.elapsedRealtime() - started} type=${error.javaClass.simpleName}",
+                )
+            }
+            throw error
+        } finally {
+            if (temporary.exists() && !temporary.delete()) {
+                Log.i(TAG, "Couldn't remove an incomplete PDF cache file")
             }
         }
     }
 
-    private fun cachePdfForRandomAccess(uri: Uri, expectedSize: Long, modified: Long): File {
-        val key = pdfCacheKey(uri.toString(), modified)
-        val directory = File(cacheDir, "pdf-reader")
-        if (!directory.exists() && !directory.mkdirs()) throw IOException("Couldn't create the PDF cache.")
-        val destination = File(directory, "$key.pdf")
-        if (destination.exists() && (expectedSize <= 0 || destination.length() == expectedSize)) return destination
-        val temporary = File(directory, "$key.tmp")
-        contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(temporary).use { output -> input.copyTo(output) }
-        } ?: throw IOException("The PDF provider no longer grants access.")
-        if (destination.exists()) destination.delete()
-        if (!temporary.renameTo(destination)) throw IOException("Couldn't prepare the PDF for reading.")
-        return destination
+    private fun pdfCacheIdentity(
+        uri: Uri,
+        metadata: PdfSourceMetadata,
+        expectedSize: Long,
+        modifiedHint: Long,
+    ): PdfCacheIdentity {
+        val uriKey = pdfUriKey(uri)
+        val knownSize = if (metadata.size > 0) metadata.size else expectedSize.coerceAtLeast(0L)
+        val knownModified = if (metadata.modified > 0) metadata.modified else modifiedHint.coerceAtLeast(0L)
+        val suffix = if (metadata.isReliable) {
+            "m_${metadata.size}_${metadata.modified}"
+        } else {
+            // Unknown provider metadata is reused only within this process session.
+            "s_${pdfCacheSessionId}_${knownSize}_$knownModified"
+        }
+        return PdfCacheIdentity(uriKey, "${PDF_CACHE_VERSION}_${uriKey}_$suffix")
     }
 
-    private fun pdfCacheKey(value: String, modified: Long): String =
-        sha256("$value:$modified")
+    private fun isValidPdfCache(file: File, expectedSize: Long, metadataSize: Long): Boolean {
+        if (!file.isFile || file.length() <= 0) return false
+        if (expectedSize > 0 && file.length() != expectedSize) return false
+        if (metadataSize > 0 && file.length() != metadataSize) return false
+        return true
+    }
+
+    private fun ensurePdfSourceAccessible(
+        uri: Uri,
+        uriKey: String,
+        expectedMetadata: PdfSourceMetadata,
+    ) {
+        if (uriKey in pdfCacheAccessChecked) return
+        val debug = pdfPerformanceLoggingEnabled
+        val started = if (debug) SystemClock.elapsedRealtime() else 0L
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("The PDF provider no longer grants access.")
+        input.use { source ->
+            if (source.read() < 0) throw EOFException("The PDF provider returned an empty document.")
+        }
+        if (expectedMetadata.size > 0 || expectedMetadata.modified > 0) {
+            val currentMetadata = queryPdfSourceMetadata(uri)
+            val sizeChanged = expectedMetadata.size > 0 && currentMetadata.size != expectedMetadata.size
+            val modifiedChanged = expectedMetadata.modified > 0 &&
+                currentMetadata.modified != expectedMetadata.modified
+            if (sizeChanged || modifiedChanged) {
+                throw IOException("The PDF changed while its cache was being validated.")
+            }
+        }
+        pdfCacheAccessChecked.add(uriKey)
+        if (debug) {
+            pdfDebug(uriKey, "source_access_check", "elapsedMs=${SystemClock.elapsedRealtime() - started}")
+        }
+    }
+
+    private fun prunePdfCacheDirectory(
+        directory: File,
+        currentUriKey: String? = null,
+        currentFileName: String? = null,
+        force: Boolean = false,
+    ) {
+        val now = System.currentTimeMillis()
+        if (!force && now - pdfLastCachePruneAtMs < 5L * 60L * 1000L) return
+        pdfLastCachePruneAtMs = now
+        val files = directory.listFiles()?.filter { it.isFile } ?: return
+        for (file in files) {
+            if (file.name.endsWith(".part")) {
+                if (now - file.lastModified() > 60L * 60L * 1000L && !file.delete()) {
+                    Log.i(TAG, "Couldn't remove an interrupted PDF cache file")
+                }
+                continue
+            }
+            if (!file.name.endsWith(".pdf")) continue
+            if (!file.name.startsWith("${PDF_CACHE_VERSION}_")) {
+                file.delete()
+                continue
+            }
+            val uriKey = file.name.removePrefix("${PDF_CACHE_VERSION}_").substringBefore('_')
+            val isOldSessionEntry = file.name.contains("_s_") &&
+                !file.name.contains("_s_${pdfCacheSessionId}_")
+            val isCurrent = file.name == currentFileName
+            if (!isPdfUriLeased(uriKey) && !isCurrent &&
+                (isOldSessionEntry || now - file.lastModified() > PDF_CACHE_MAX_AGE_MS)) {
+                file.delete()
+            }
+        }
+
+        if (currentUriKey != null && currentFileName != null && !isPdfUriLeased(currentUriKey)) {
+            directory.listFiles()?.filter {
+                it.isFile && it.name.startsWith("${PDF_CACHE_VERSION}_${currentUriKey}_") &&
+                    it.name.endsWith(".pdf") && it.name != currentFileName
+            }?.forEach { it.delete() }
+        }
+
+        var totalBytes = directory.listFiles()?.filter { it.isFile && it.name.endsWith(".pdf") }
+            ?.sumOf { it.length() } ?: 0L
+        if (totalBytes <= PDF_CACHE_MAX_BYTES) return
+        val candidates = directory.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".pdf") }
+            ?.sortedBy { it.lastModified() }
+            ?: return
+        for (file in candidates) {
+            val uriKey = file.name.removePrefix("${PDF_CACHE_VERSION}_").substringBefore('_')
+            if (isPdfUriLeased(uriKey) || file.name == currentFileName) continue
+            val size = file.length()
+            if (file.delete()) totalBytes -= size
+            if (totalBytes <= PDF_CACHE_MAX_BYTES) break
+        }
+    }
+
+    private fun pdfUriKey(uri: Uri): String = sha256(uri.toString())
+
+    private fun isPdfUriLeased(uriKey: String): Boolean = (pdfCacheLeaseCounts[uriKey] ?: 0) > 0
+
+    private fun pdfDebug(uriKey: String, event: String, details: String = "") {
+        if (!pdfPerformanceLoggingEnabled) return
+        val suffix = if (details.isBlank()) "" else " $details"
+        Log.d(TAG, "PDF_PERF $event id=${uriKey.take(12)}$suffix")
+    }
 
     private fun retainPdfCache(value: String, modified: Long): Boolean {
-        val key = pdfCacheKey(value, modified)
-        pdfCacheLeaseCounts[key] = (pdfCacheLeaseCounts[key] ?: 0) + 1
+        val uriKey = pdfUriKey(Uri.parse(value))
+        pdfCacheLeaseCounts[uriKey] = (pdfCacheLeaseCounts[uriKey] ?: 0) + 1
+        pdfCacheHitLogged.remove(uriKey)
+        pdfCacheCurrentFiles.remove(uriKey)
+        pdfCacheSourceMetadata.remove(uriKey)
+        pdfCacheAccessChecked.remove(uriKey)
+        pdfDebug(uriKey, "cache_lease_retained")
         return true
     }
 
     private fun releasePdfCache(value: String, modified: Long): Boolean {
-        val key = pdfCacheKey(value, modified)
-        val count = pdfCacheLeaseCounts[key] ?: return false
+        val uriKey = pdfUriKey(Uri.parse(value))
+        val count = pdfCacheLeaseCounts[uriKey] ?: return false
         if (count > 1) {
-            pdfCacheLeaseCounts[key] = count - 1
+            pdfCacheLeaseCounts[uriKey] = count - 1
             return true
         }
-        pdfCacheLeaseCounts.remove(key)
+        pdfCacheLeaseCounts.remove(uriKey)
+        pdfCacheSourceMetadata.remove(uriKey)
+        pdfCacheAccessChecked.remove(uriKey)
         val directory = File(cacheDir, "pdf-reader")
-        for (file in listOf(File(directory, "$key.pdf"), File(directory, "$key.tmp"))) {
-            try {
-                if (file.exists() && !file.delete()) {
-                    Log.i(TAG, "Couldn't remove a released temporary PDF cache file")
-                }
-            } catch (error: Exception) {
-                Log.i(TAG, "Couldn't remove a released temporary PDF cache file", error)
-            }
-        }
+        val currentFileName = pdfCacheCurrentFiles[uriKey]
+        prunePdfCacheDirectory(directory, uriKey, currentFileName, force = true)
+        // Keep the most recently used complete cache after the viewer closes.
+        pdfDebug(uriKey, "cache_lease_released", "reusable=${currentFileName != null}")
+        pdfCacheCurrentFiles.remove(uriKey)
+        pdfCacheHitLogged.remove(uriKey)
+        pdfRangeLogCounts.remove(uriKey)
         return true
     }
 

@@ -7,7 +7,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' hide TextDirection;
@@ -1336,6 +1336,8 @@ class _IncomingPdfHostState extends State<_IncomingPdfHost> {
   }
 
   void _openIncoming(Map<String, dynamic> message) {
+    final openTimer = kDebugMode ? (Stopwatch()..start()) : null;
+    if (kDebugMode) _logPdfPerformance('open_requested', Duration.zero);
     if (message['error'] != null) {
       pdfSnack(context, message['error'].toString());
       return;
@@ -1348,7 +1350,7 @@ class _IncomingPdfHostState extends State<_IncomingPdfHost> {
       final document = store.registerIncomingPdf(incoming);
       unawaited(openScreen(
         context,
-        PdfReaderPage(doc: document),
+        PdfReaderPage(doc: document, openTimer: openTimer),
         bypassDebounce: true,
       ));
     } catch (_) {
@@ -13285,6 +13287,14 @@ const _pdfStorageChannel = MethodChannel('studyflow/pdf_storage');
 const _pdfStorageEvents = EventChannel('studyflow/pdf_storage_changes');
 const _incomingPdfEvents = EventChannel('studyflow/incoming_pdfs');
 
+void _logPdfPerformance(String event, Duration elapsed, {int? page}) {
+  if (!kDebugMode) return;
+  final pageDetail = page == null ? '' : ' page=$page';
+  debugPrint(
+    '[StudyFlow PDF perf] $event elapsedMs=${elapsed.inMilliseconds}$pageDetail',
+  );
+}
+
 Future<void> _updatePdfCacheLease(LibDoc document, String method) async {
   if (!Platform.isAndroid || document.uri == null) return;
   try {
@@ -13638,6 +13648,7 @@ class _StoragePdfDocumentRef extends PdfDocumentRef {
   @override
   Future<PdfDocument> loadDocument(
       PdfDocumentLoaderProgressCallback progressCallback) async {
+    final stopwatch = kDebugMode ? (Stopwatch()..start()) : null;
     await pdfrxFlutterInitialize();
     final actualSize = size > 0
         ? size
@@ -13649,7 +13660,7 @@ class _StoragePdfDocumentRef extends PdfDocumentRef {
     if (actualSize <= 0) {
       throw FileSystemException('The PDF size is unavailable.', uri);
     }
-    return PdfDocument.openCustom(
+    final document = await PdfDocument.openCustom(
       read: (buffer, position, length) async {
         final bytes = await _pdfStorageChannel.invokeMethod<Uint8List>(
           'readPdfRange',
@@ -13673,6 +13684,10 @@ class _StoragePdfDocumentRef extends PdfDocumentRef {
       firstAttemptByEmptyPassword: firstAttemptByEmptyPassword,
       useProgressiveLoading: true,
     );
+    if (stopwatch != null) {
+      _logPdfPerformance('custom_document_initialized', stopwatch.elapsed);
+    }
+    return document;
   }
 }
 
@@ -13974,12 +13989,14 @@ class _PdfLibraryPageState extends State<PdfLibraryPage>
   }
 
   void _open(BuildContext c, LibDoc d) {
+    final openTimer = kDebugMode ? (Stopwatch()..start()) : null;
+    if (kDebugMode) _logPdfPerformance('open_requested', Duration.zero);
     if (d.uri == null && !File(d.path).existsSync()) {
       store.removePdf(d.id);
       pdfSnack(c, 'That file is no longer available. Refresh to search again.');
       return;
     }
-    openScreen(c, PdfReaderPage(doc: d));
+    openScreen(c, PdfReaderPage(doc: d, openTimer: openTimer));
   }
 
   Future<void> _rename(BuildContext c, LibDoc d) async {
@@ -14418,7 +14435,8 @@ PdfPageLayout horizontalPdfLayout(List<PdfPage> pages, PdfViewerParams params) {
 
 class PdfReaderPage extends StatefulWidget {
   final LibDoc doc;
-  const PdfReaderPage({super.key, required this.doc});
+  final Stopwatch? openTimer;
+  const PdfReaderPage({super.key, required this.doc, this.openTimer});
   @override
   State<PdfReaderPage> createState() => _PdfReaderPageState();
 }
@@ -14430,6 +14448,9 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
   int _viewerGen =
       0; // bumped to give the viewer a fresh start when the layout mode changes
   bool _ready = false, _searchOpen = false, _hasText = true;
+  bool _firstPageImageReady = false, _documentLoadFinished = false;
+  bool _textLayerDetectionStarted = false;
+  PdfDocument? _readyDocument;
   int _page = 1, _pages = 0;
   Timer? _saveT, _snapT;
   bool _lastHoriz = false;
@@ -14463,6 +14484,48 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
   void _onSearch() {
     if (mounted) setState(() {});
+  }
+
+  Duration get _openElapsed => widget.openTimer?.elapsed ?? Duration.zero;
+
+  void _onDocumentChanged(PdfDocument? document) {
+    if (document == null) return;
+    _logPdfPerformance('document_initialized', _openElapsed);
+  }
+
+  void _onDocumentLoadFinished(PdfDocumentRef documentRef, bool succeeded) {
+    if (!mounted || _documentLoadFinished) return;
+    _documentLoadFinished = true;
+    if (!succeeded) {
+      _logPdfPerformance('document_load_failed', _openElapsed);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _maybeStartTextLayerDetection();
+      });
+      return;
+    }
+    // pdfrx invokes this after the initial page image is in its image cache.
+    _firstPageImageReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _logPdfPerformance('first_page_frame_after_image_ready', _openElapsed);
+      _maybeStartTextLayerDetection();
+    });
+    _maybeStartTextLayerDetection();
+  }
+
+  void _maybeStartTextLayerDetection() {
+    if (!_ready || !_documentLoadFinished || _textLayerDetectionStarted) return;
+    final document = _readyDocument;
+    if (document == null) return;
+    _textLayerDetectionStarted = true;
+    final stopwatch = kDebugMode ? (Stopwatch()..start()) : null;
+    _detectTextLayer(document).then((hasText) {
+      if (!mounted) return;
+      if (stopwatch != null) {
+        _logPdfPerformance('text_layer_detection_complete', stopwatch.elapsed);
+      }
+      setState(() => _hasText = hasText);
+    });
   }
 
   Future<String?> _askPassword() async {
@@ -14504,6 +14567,8 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
 
   void _onReady(PdfDocument doc, PdfViewerController ctrl) {
     if (!mounted) return;
+    _readyDocument = doc;
+    _logPdfPerformance('viewer_ready', _openElapsed);
 
     // PdfTextSearcher registers for document changes in its constructor.
     // Create it only after PdfViewer reports that its document is ready.
@@ -14521,14 +14586,25 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _navScale = _ctrl.value.getMaxScaleOnAxis();
     });
-    _detectTextLayer(doc).then((v) {
-      if (mounted) setState(() => _hasText = v);
-    });
+    _maybeStartTextLayerDetection();
   }
 
   void _onPage(int? n) {
     if (n == null || !mounted) return;
+    final previousPage = _page;
     setState(() => _page = n);
+    if (kDebugMode && _firstPageImageReady && n != previousPage) {
+      final frameTimer = Stopwatch()..start();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _page != n) return;
+        // pdfrx exposes no later-page image-completion callback; this is a frame marker.
+        _logPdfPerformance(
+          'subsequent_page_navigation_frame',
+          frameTimer.elapsed,
+          page: n,
+        );
+      });
+    }
     _saveT?.cancel();
     _saveT = Timer(const Duration(milliseconds: 600),
         () => store.setPdfPage(widget.doc, n));
@@ -14606,6 +14682,9 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
       _ctrl = PdfViewerController();
       _viewerGen++;
       _ready = false;
+      _firstPageImageReady = false;
+      _documentLoadFinished = false;
+      _readyDocument = null;
       _navScale = null;
     });
   }
@@ -14815,6 +14894,8 @@ class _PdfReaderPageState extends State<PdfReaderPage> {
                               final n = widget.doc.lastPage;
                               return (n >= 1 && n <= doc.pages.length) ? n : 1;
                             },
+                            onDocumentChanged: _onDocumentChanged,
+                            onDocumentLoadFinished: _onDocumentLoadFinished,
                             onViewerReady: _onReady,
                             onPageChanged: _onPage,
                           ),
