@@ -4,6 +4,7 @@ import 'dart:io' show File, Directory;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -420,8 +421,9 @@ class Store extends ChangeNotifier {
   String? profileImagePath;
   String profileDateOfBirth = '';
   String profileEmail = '';
+  String profileBio = '';
   // 'focus' and 'short' are held in seconds
-  Map<String, int> pomoCfg = {'focus': 1500, 'short': 300, 'cycles': 3};
+  Map<String, int> pomoCfg = {'focus': 3600, 'short': 900, 'cycles': 5};
   bool pomoSound = true;
   bool pomoNotify = true;
   String? pomoSoundPath, pomoSoundName;
@@ -484,12 +486,12 @@ class Store extends ChangeNotifier {
       if (pc != null) {
         final m = Map<String, int>.from(jsonDecode(pc) as Map);
         // older versions saved whole minutes under 'focus' / 'short'
-        final focusSec = m['focusSec'] ?? (m['focus'] ?? 25) * 60;
-        final shortSec = m['shortSec'] ?? (m['short'] ?? 5) * 60;
+        final focusSec = m['focusSec'] ?? (m['focus'] ?? 60) * 60;
+        final shortSec = m['shortSec'] ?? (m['short'] ?? 15) * 60;
         pomoCfg = {
           'focus': focusSec.clamp(1, 59940).toInt(),
           'short': shortSec.clamp(1, 59940).toInt(),
-          'cycles': (m['cycles'] ?? 3).clamp(3, 12).toInt(),
+          'cycles': (m['cycles'] ?? 5).clamp(3, 12).toInt(),
         };
       }
       pomoSound = _p!.getBool('pomoSound') ?? true;
@@ -525,18 +527,18 @@ class Store extends ChangeNotifier {
       final savedProfile = _p!.getString('userProfile');
       if (savedProfile != null) {
         try {
-          final profile = Map<String, dynamic>.from(
-              jsonDecode(savedProfile) as Map);
+          final profile =
+              Map<String, dynamic>.from(jsonDecode(savedProfile) as Map);
           final savedName = profile['name'];
           if (savedName is String && savedName.trim().isNotEmpty) {
             profileDisplayName = savedName.trim();
           }
           final savedImage = profile['image'];
-          profileImagePath = savedImage is String && savedImage.isNotEmpty
-              ? savedImage
-              : null;
+          profileImagePath =
+              savedImage is String && savedImage.isNotEmpty ? savedImage : null;
           profileDateOfBirth = profile['dob'] is String ? profile['dob'] : '';
           profileEmail = profile['email'] is String ? profile['email'] : '';
+          profileBio = profile['bio'] is String ? profile['bio'] : '';
         } catch (_) {
           // A malformed profile must not prevent the rest of StudyFlow loading.
         }
@@ -550,12 +552,14 @@ class Store extends ChangeNotifier {
     required String? imagePath,
     required String dateOfBirth,
     required String email,
+    required String bio,
   }) async {
     final encoded = jsonEncode({
       'name': displayName,
       'image': imagePath,
       'dob': dateOfBirth,
       'email': email,
+      'bio': bio,
     });
     try {
       final saved = await _p?.setString('userProfile', encoded) ?? false;
@@ -564,6 +568,7 @@ class Store extends ChangeNotifier {
       profileImagePath = imagePath;
       profileDateOfBirth = dateOfBirth;
       profileEmail = email;
+      profileBio = bio;
       notifyListeners();
       return true;
     } catch (_) {
@@ -754,7 +759,7 @@ class Store extends ChangeNotifier {
   }
 
   void resetPomoConfig() {
-    pomoCfg = {'focus': 1500, 'short': 300, 'cycles': 3};
+    pomoCfg = {'focus': 3600, 'short': 900, 'cycles': 5};
     savePomo();
   }
 
@@ -1605,41 +1610,49 @@ class _DashboardProfileCard extends StatelessWidget {
     final greeting = hour < 12
         ? 'Good morning'
         : hour < 17
-        ? 'Good afternoon'
-        : hour < 21
-        ? 'Good evening'
-        : 'Good night';
+            ? 'Good afternoon'
+            : hour < 21
+                ? 'Good evening'
+                : 'Good night';
     final imagePath = store.profileImagePath;
     return Glass(
       radius: 22,
       padding: const EdgeInsets.all(14),
       onTap: onTap,
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          ClipOval(
-            child: Container(
-              width: 72,
-              height: 72,
-              color: kAccent.withValues(alpha: 0.22),
-              child: imagePath != null && File(imagePath).existsSync()
-                  ? Image.file(
-                      File(imagePath),
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Icon(
-                        Icons.person_rounded,
-                        size: 38,
-                        color: on.withValues(alpha: 0.75),
-                      ),
-                    )
-                  : Icon(
-                      Icons.person_rounded,
-                      size: 38,
-                      color: on.withValues(alpha: 0.75),
-                    ),
+          Container(
+            width: 80,
+            height: 80,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: on.withValues(alpha: isDark(context) ? 0.12 : 0.26),
+              border: Border.all(color: on.withValues(alpha: 0.28)),
+            ),
+            child: ClipOval(
+              child: Container(
+                width: 72,
+                height: 72,
+                color: kAccent.withValues(alpha: 0.22),
+                child: imagePath != null && File(imagePath).existsSync()
+                    ? Image.file(
+                        File(imagePath),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Icon(
+                          Icons.person_rounded,
+                          size: 38,
+                          color: on.withValues(alpha: 0.75),
+                        ),
+                      )
+                    : Icon(Icons.person_rounded,
+                        size: 38, color: on.withValues(alpha: 0.75)),
+              ),
             ),
           ),
           const SizedBox(width: 14),
-          Container(width: 1, height: 60, color: on.withValues(alpha: 0.2)),
+          Container(width: 1, height: 64, color: on.withValues(alpha: 0.2)),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -1648,31 +1661,30 @@ class _DashboardProfileCard extends StatelessWidget {
                 Text(
                   '$greeting, 👋',
                   style: TextStyle(
-                    color: on.withValues(alpha: 0.7),
-                    fontSize: 13,
+                    color: on,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   store.profileDisplayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  softWrap: true,
                   style: TextStyle(
                     color: on,
                     fontSize: 21,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  'Ready to make today productive?',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: on.withValues(alpha: 0.7),
-                    fontSize: 12,
-                  ),
-                ),
+                if (store.profileBio.trim().isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(store.profileBio,
+                      softWrap: true,
+                      style: TextStyle(
+                          color: on.withValues(alpha: 0.72),
+                          fontSize: 11.5,
+                          height: 1.25)),
+                ],
               ],
             ),
           ),
@@ -1687,6 +1699,7 @@ class _DashboardProfileCard extends StatelessWidget {
     );
   }
 }
+
 Color classPriorityColor(ClassPriority priority) => switch (priority) {
       ClassPriority.high => const Color(0xFFEF4444),
       ClassPriority.medium => const Color(0xFFEAB308),
@@ -1938,7 +1951,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           leading: const Icon(Icons.person_outline_rounded,
                               color: kAccent),
                           title: const Text('My Profile'),
-                          subtitle: const Text('Manage your name, photo and details'),
+                          subtitle:
+                              const Text('Manage your name, photo and details'),
                           trailing: const Icon(Icons.chevron_right_rounded),
                           onTap: () =>
                               openScreen(context, const MyProfilePage()),
@@ -1999,7 +2013,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           icon: Icons.swipe_rounded,
                           title: 'Swipe actions',
                           description:
-                              'Swipe right to mark done, swipe left to delete.',
+                              'Swipe right to complete or left to delete.',
                           value: store.swipeActions,
                           onChanged: (_) => store.toggleSwipe(),
                         ),
@@ -2025,6 +2039,117 @@ class _SettingsPageState extends State<SettingsPage> {
       );
 }
 
+class _ProfileImageCropDialog extends StatefulWidget {
+  final ui.Image image;
+  const _ProfileImageCropDialog({required this.image});
+  @override
+  State<_ProfileImageCropDialog> createState() =>
+      _ProfileImageCropDialogState();
+}
+
+class _ProfileImageCropDialogState extends State<_ProfileImageCropDialog> {
+  double _zoom = 1, _gestureZoom = 1;
+  Offset _offset = Offset.zero;
+  Future<Uint8List?> _crop(double side, double width) async {
+    final scaledWidth = width * _zoom;
+    final scaledHeight = scaledWidth * widget.image.height / widget.image.width;
+    final left = (side - scaledWidth) / 2 + _offset.dx;
+    final top = (side - scaledHeight) / 2 + _offset.dy;
+    final srcScale = widget.image.width / scaledWidth;
+    final src = Rect.fromLTWH(
+        (-left * srcScale).clamp(0.0, widget.image.width.toDouble()),
+        (-top * srcScale).clamp(0.0, widget.image.height.toDouble()),
+        side * srcScale,
+        side * srcScale);
+    final rect = Rect.fromLTRB(
+        src.left,
+        src.top,
+        (src.left + src.width).clamp(0.0, widget.image.width.toDouble()),
+        (src.top + src.height).clamp(0.0, widget.image.height.toDouble()));
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawImageRect(
+        widget.image,
+        rect,
+        const Rect.fromLTWH(0, 0, 512, 512),
+        Paint()..filterQuality = FilterQuality.medium);
+    final image = await recorder.endRecording().toImage(512, 512);
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    return data?.buffer.asUint8List();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final side =
+        math.min(300.0, math.max(180.0, MediaQuery.sizeOf(context).width - 56));
+    final scale =
+        math.max(side / widget.image.width, side / widget.image.height);
+    final width = widget.image.width * scale,
+        height = widget.image.height * scale;
+    void clampPan() {
+      final maxX = math.max(0.0, (width * _zoom - side) / 2);
+      final maxY = math.max(0.0, (height * _zoom - side) / 2);
+      _offset =
+          Offset(_offset.dx.clamp(-maxX, maxX), _offset.dy.clamp(-maxY, maxY));
+    }
+
+    return AlertDialog(
+        title: const Text('Adjust profile photo'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox.square(
+              dimension: side,
+              child: ClipRect(
+                  child: GestureDetector(
+                onScaleStart: (_) => _gestureZoom = _zoom,
+                onScaleUpdate: (d) => setState(() {
+                  _zoom = (_gestureZoom * d.scale).clamp(1.0, 4.0);
+                  _offset += d.focalPointDelta;
+                  clampPan();
+                }),
+                child: Stack(alignment: Alignment.center, children: [
+                  Transform.translate(
+                      offset: _offset,
+                      child: Transform.scale(
+                          scale: _zoom,
+                          child: RawImage(
+                              image: widget.image,
+                              width: width,
+                              height: height,
+                              fit: BoxFit.fill))),
+                  IgnorePointer(
+                      child: Container(
+                          decoration: BoxDecoration(
+                              border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                  width: 2)))),
+                ]),
+              ))),
+          const SizedBox(height: 8),
+          Text('Drag to reposition · Pinch to zoom'),
+          Slider(
+              value: _zoom,
+              min: 1,
+              max: 4,
+              onChanged: (v) => setState(() {
+                    _zoom = v;
+                    clampPan();
+                  })),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () async {
+                final bytes = await _crop(side, width);
+                if (context.mounted && bytes != null)
+                  Navigator.pop(context, bytes);
+              },
+              child: const Text('Use photo')),
+        ]);
+  }
+}
+
 class MyProfilePage extends StatefulWidget {
   const MyProfilePage({super.key});
 
@@ -2036,9 +2161,9 @@ class _MyProfilePageState extends State<MyProfilePage> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
   late final TextEditingController _emailController;
+  late final TextEditingController _bioController;
   String _dateOfBirth = '';
   Uint8List? _pendingImage;
-  String _pendingExtension = 'jpg';
   bool _removeImage = false;
   bool _saving = false;
   bool _allowPop = false;
@@ -2046,6 +2171,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
   bool get _hasChanges =>
       _nameController.text.trim() != store.profileDisplayName ||
       _emailController.text.trim() != store.profileEmail ||
+      _bioController.text.trim() != store.profileBio ||
       _dateOfBirth != store.profileDateOfBirth ||
       _pendingImage != null ||
       _removeImage;
@@ -2055,6 +2181,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
     super.initState();
     _nameController = TextEditingController(text: store.profileDisplayName);
     _emailController = TextEditingController(text: store.profileEmail);
+    _bioController = TextEditingController(text: store.profileBio);
     _dateOfBirth = store.profileDateOfBirth;
   }
 
@@ -2062,6 +2189,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
   void dispose() {
     _nameController.dispose();
     _emailController.dispose();
+    _bioController.dispose();
     super.dispose();
   }
 
@@ -2081,25 +2209,36 @@ class _MyProfilePageState extends State<MyProfilePage> {
       if (!mounted || result == null || result.files.isEmpty) return;
       final file = result.files.single;
       final dot = file.name.lastIndexOf('.');
-      final extension = dot < 0
-          ? ''
-          : file.name.substring(dot + 1).toLowerCase();
+      final extension =
+          dot < 0 ? '' : file.name.substring(dot + 1).toLowerCase();
       const supported = {'jpg', 'jpeg', 'png', 'webp', 'bmp'};
       final bytes = file.bytes;
       if (!supported.contains(extension) || bytes == null || bytes.isEmpty) {
         _message('Choose a JPG, PNG, WEBP or BMP image.');
         return;
       }
-      if (bytes.length > 8 * 1024 * 1024) {
-        _message('Choose an image smaller than 8 MB.');
+      if (bytes.length > 20 * 1024 * 1024) {
+        _message('Choose an image no larger than 20 MB.');
         return;
       }
-      final codec = await instantiateImageCodec(bytes);
+      final codec = await instantiateImageCodec(bytes,
+          targetWidth: 1600, targetHeight: 1600);
+      final frame = await codec.getNextFrame();
       codec.dispose();
-      if (!mounted) return;
+      if (frame.image.width == 0 || frame.image.height == 0) {
+        frame.image.dispose();
+        _message('That image could not be decoded. Choose another file.');
+        return;
+      }
+      final cropped = await showDialog<Uint8List>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _ProfileImageCropDialog(image: frame.image),
+      );
+      frame.image.dispose();
+      if (!mounted || cropped == null) return;
       setState(() {
-        _pendingImage = bytes;
-        _pendingExtension = extension == 'jpeg' ? 'jpg' : extension;
+        _pendingImage = cropped;
         _removeImage = false;
       });
     } catch (_) {
@@ -2119,9 +2258,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
     final file = File(path).absolute;
     final directoryUri = directory.absolute.uri;
     final fileUri = file.uri;
-    final filename = fileUri.pathSegments.isEmpty
-        ? ''
-        : fileUri.pathSegments.last;
+    final filename =
+        fileUri.pathSegments.isEmpty ? '' : fileUri.pathSegments.last;
     if (!fileUri.path.startsWith(directoryUri.path) ||
         !filename.startsWith('profile_')) {
       return;
@@ -2146,7 +2284,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
       if (_pendingImage != null) {
         imageDirectory = await _profileImageDirectory();
         newImagePath =
-            '${imageDirectory.path}/profile_${DateTime.now().microsecondsSinceEpoch}.$_pendingExtension';
+            '${imageDirectory.path}/profile_${DateTime.now().microsecondsSinceEpoch}.png';
         await File(newImagePath).writeAsBytes(_pendingImage!, flush: true);
         imagePath = newImagePath;
       }
@@ -2155,6 +2293,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
         imagePath: imagePath,
         dateOfBirth: _dateOfBirth,
         email: email,
+        bio: _bioController.text.trim(),
       );
       if (!saved) {
         if (imageDirectory != null) {
@@ -2220,7 +2359,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
           Text(
             title,
             style: TextStyle(
-              fontFamily: 'JetBrainsMono',
+              fontFamily: 'Poppins',
               fontSize: 15,
               fontWeight: FontWeight.w700,
               color: onSurf(context),
@@ -2234,8 +2373,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
     final on = onSurf(context);
     final savedImagePath = store.profileImagePath;
     final hasCustomImage = savedImagePath != null || _pendingImage != null;
-    final canShowSavedImage =
-        !_removeImage &&
+    final canShowSavedImage = !_removeImage &&
         savedImagePath != null &&
         File(savedImagePath).existsSync();
     return PopScope(
@@ -2257,7 +2395,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
                     Text(
                       'My Profile',
                       style: TextStyle(
-                        fontFamily: 'JetBrainsMono',
+                        fontFamily: 'Poppins',
                         fontSize: 19,
                         fontWeight: FontWeight.w700,
                         color: on,
@@ -2292,8 +2430,18 @@ class _MyProfilePageState extends State<MyProfilePage> {
                             Icons.account_circle_outlined,
                           ),
                           const SizedBox(height: 16),
-                          ClipOval(
-                            child: Container(
+                          Container(
+                            width: 112,
+                            height: 112,
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: on.withValues(
+                                    alpha: isDark(context) ? 0.12 : 0.24),
+                                border: Border.all(
+                                    color: on.withValues(alpha: 0.3))),
+                            child: ClipOval(
+                                child: Container(
                               width: 104,
                               height: 104,
                               color: kAccent.withValues(alpha: 0.18),
@@ -2308,21 +2456,21 @@ class _MyProfilePageState extends State<MyProfilePage> {
                                       ),
                                     )
                                   : canShowSavedImage
-                                  ? Image.file(
-                                      File(savedImagePath),
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Icon(
-                                        Icons.person_rounded,
-                                        size: 52,
-                                        color: on.withValues(alpha: 0.7),
-                                      ),
-                                    )
-                                  : Icon(
-                                      Icons.person_rounded,
-                                      size: 52,
-                                      color: on.withValues(alpha: 0.7),
-                                    ),
-                            ),
+                                      ? Image.file(
+                                          File(savedImagePath),
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => Icon(
+                                            Icons.person_rounded,
+                                            size: 52,
+                                            color: on.withValues(alpha: 0.7),
+                                          ),
+                                        )
+                                      : Icon(
+                                          Icons.person_rounded,
+                                          size: 52,
+                                          color: on.withValues(alpha: 0.7),
+                                        ),
+                            )),
                           ),
                           const SizedBox(height: 12),
                           Wrap(
@@ -2344,10 +2492,22 @@ class _MyProfilePageState extends State<MyProfilePage> {
                                   onPressed: _saving
                                       ? null
                                       : () => setState(() {
-                                          _pendingImage = null;
-                                          _removeImage = true;
-                                        }),
-                                  icon: const Icon(Icons.delete_outline_rounded),
+                                            _pendingImage = null;
+                                            _removeImage = true;
+                                          }),
+                                  style: IconButton.styleFrom(
+                                    foregroundColor: const Color(0xFFE56B78),
+                                    backgroundColor: const Color(0xFFE56B78)
+                                        .withValues(alpha: 0.08),
+                                    side: BorderSide(
+                                        color: const Color(0xFFE56B78)
+                                            .withValues(alpha: 0.26)),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(13)),
+                                  ),
+                                  icon:
+                                      const Icon(Icons.delete_outline_rounded),
                                 ),
                             ],
                           ),
@@ -2381,7 +2541,18 @@ class _MyProfilePageState extends State<MyProfilePage> {
                             },
                             onChanged: (_) => setState(() {}),
                           ),
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 14),
+                          TextFormField(
+                            controller: _bioController,
+                            keyboardType: TextInputType.multiline,
+                            textCapitalization: TextCapitalization.sentences,
+                            minLines: 2,
+                            maxLines: 4,
+                            maxLength: 200,
+                            decoration: deco(context, 'Bio (optional)'),
+                            onChanged: (_) => setState(() {}),
+                          ),
+                          const SizedBox(height: 4),
                           TextFormField(
                             controller: _emailController,
                             keyboardType: TextInputType.emailAddress,
@@ -2413,9 +2584,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
                           backgroundColor: kAccent,
                           foregroundColor: Colors.white,
                         ),
-                        onPressed: _saving || !_hasChanges
-                            ? null
-                            : _saveProfile,
+                        onPressed:
+                            _saving || !_hasChanges ? null : _saveProfile,
                         icon: _saving
                             ? const SizedBox(
                                 width: 18,
@@ -2441,6 +2611,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
     );
   }
 }
+
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
 
@@ -2700,7 +2871,7 @@ class _SettingsGroup extends StatelessWidget {
                   fontSize: 17, fontWeight: FontWeight.w700, color: on)),
         ]),
       ),
-      Glass(radius: 22, padding: const EdgeInsets.all(16), child: child),
+      Glass(radius: 20, padding: const EdgeInsets.all(14), child: child),
     ]);
   }
 }
@@ -2720,21 +2891,25 @@ class _SettingsSwitchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final on = onSurf(context);
-    return Row(children: [
-      Icon(icon, color: kAccent),
-      const SizedBox(width: 12),
-      Expanded(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title,
-            style: TextStyle(
-                fontSize: 15, fontWeight: FontWeight.w700, color: on)),
-        const SizedBox(height: 2),
-        Text(description,
-            style: TextStyle(fontSize: 12.5, color: on.withValues(alpha: 0.6))),
-      ])),
-      Switch(value: value, activeTrackColor: kAccent, onChanged: onChanged),
-    ]);
+    return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Row(children: [
+          Icon(icon, size: 20, color: kAccent),
+          const SizedBox(width: 12),
+          Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(title,
+                    style: TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w700, color: on)),
+                const SizedBox(height: 2),
+                Text(description,
+                    style: TextStyle(
+                        fontSize: 12.5, color: on.withValues(alpha: 0.6))),
+              ])),
+          Switch(value: value, activeTrackColor: kAccent, onChanged: onChanged),
+        ]));
   }
 }
 
@@ -2784,13 +2959,17 @@ class HabitCompletionButton extends StatelessWidget {
                     shape: BoxShape.circle,
                     color: done
                         ? kHabit
-                        : (partial
-                            ? const Color(0xFF3A3114)
-                            : const Color(0xFF123B2A)),
+                        : !isDark(context)
+                            ? kAccent.withValues(alpha: 0.12)
+                            : (partial
+                                ? const Color(0xFF3A3114)
+                                : const Color(0xFF123B2A)),
                     border: Border.all(
                       color: done
                           ? kHabit
-                          : (partial ? kPartial : const Color(0xFF3E9B68)),
+                          : !isDark(context)
+                              ? kAccent.withValues(alpha: 0.78)
+                              : (partial ? kPartial : const Color(0xFF3E9B68)),
                       width: 1.4,
                     ),
                   ),
@@ -5813,8 +5992,8 @@ class _AttendanceGradientButtonState extends State<AttendanceGradientButton> {
             borderRadius: BorderRadius.circular(14),
             boxShadow: [
               BoxShadow(
-                color: widget.glow.withOpacity(_pressed ? 0.16 : 0.25),
-                blurRadius: _pressed ? 5 : 10,
+                color: widget.glow.withOpacity(_pressed ? 0.10 : 0.16),
+                blurRadius: _pressed ? 4 : 8,
                 spreadRadius: _pressed ? 0 : 0.4,
               ),
             ],
@@ -5920,10 +6099,10 @@ class _AttendancePageState extends State<AttendancePage> {
                                 child: AttendanceGradientButton(
                                   label: 'Yes',
                                   colors: const [
-                                    Color(0xFF10B981),
-                                    Color(0xFF2DD4BF)
+                                    Color(0xFF62BFA4),
+                                    Color(0xFF73C9BD)
                                   ],
-                                  glow: const Color(0xFF10B981),
+                                  glow: const Color(0xFF62BFA4),
                                   onPressed: () =>
                                       store.setAttendance(today, 'present'),
                                 ),
@@ -5933,10 +6112,10 @@ class _AttendancePageState extends State<AttendancePage> {
                                 child: AttendanceGradientButton(
                                   label: 'No',
                                   colors: const [
-                                    Color(0xFFFB7185),
-                                    Color(0xFFF97316)
+                                    Color(0xFFD88494),
+                                    Color(0xFFE39A9C)
                                   ],
-                                  glow: const Color(0xFFFB7185),
+                                  glow: const Color(0xFFD88494),
                                   onPressed: () => showNoReasonSheet(c, today),
                                 ),
                               ),
@@ -7605,15 +7784,14 @@ class HabitsTodayCard extends StatelessWidget {
             .toList();
         final total = active.length;
         final done = active.where((h) => h.days.contains(key)).length;
-        final remaining = total - done;
         final pct = total == 0 ? 0 : (done * 100 / total).round();
         final statusMessage = total == 0
             ? store.habits.isEmpty
-                  ? 'Add a habit to get started.'
-                  : 'No habits scheduled today.'
+                ? 'Add a habit to get started.'
+                : 'No habits scheduled today.'
             : done == total
-            ? 'All habits completed!'
-            : null;
+                ? 'All habits completed!'
+                : null;
         final reduceMotion = MediaQuery.disableAnimationsOf(c);
         return Glass(
           padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
@@ -7662,29 +7840,43 @@ class HabitsTodayCard extends StatelessWidget {
                             builder: (context, progress, _) => Container(
                               width: constraints.maxWidth * progress,
                               height: 33,
-                              decoration: const BoxDecoration(
-                                gradient: LinearGradient(
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
                                   colors: [
-                                    Color(0xFF8153E8),
-                                    Color(0xFFB17AF5),
+                                    Color(0xFF4169E1),
+                                    Color(0xFF7189F5),
+                                    Color(0xFFA5C8FF),
                                   ],
                                 ),
+                                boxShadow: [
+                                  BoxShadow(
+                                      color: Color(0xFF7189F5)
+                                          .withValues(alpha: 0.24),
+                                      blurRadius: 8)
+                                ],
                               ),
                             ),
                           ),
                           Center(
-                            child: Text(
-                              '$pct%',
-                              style: TextStyle(
-                                color: pct >= 50 ? Colors.white : on,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800,
-                                shadows: const [
-                                  Shadow(
-                                    color: Color(0x66000000),
-                                    blurRadius: 3,
-                                  ),
-                                ],
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(12)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                child: Text('$pct%',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      shadows: const [
+                                        Shadow(
+                                          color: Color(0x66000000),
+                                          blurRadius: 3,
+                                        ),
+                                      ],
+                                    )),
                               ),
                             ),
                           ),
@@ -7712,7 +7904,7 @@ class HabitsTodayCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '$done of $total completed',
+                        '$done / $total completed',
                         style: TextStyle(
                           color: on.withValues(alpha: 0.76),
                           fontSize: 12.5,
@@ -7720,25 +7912,6 @@ class HabitsTodayCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (total > 0)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.radio_button_unchecked_rounded,
-                          color: on.withValues(alpha: 0.65),
-                          size: 16,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          '$remaining remaining',
-                          style: TextStyle(
-                            color: on.withValues(alpha: 0.76),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
                 ],
               ),
               if (statusMessage != null) ...[
@@ -11377,14 +11550,7 @@ class PomodoroSetupPage extends StatelessWidget {
                                   color: on)),
                         ),
                         const Spacer(),
-                        Row(children: [
-                          Icon(Icons.edit_rounded,
-                              size: 13, color: on.withOpacity(0.55)),
-                          const SizedBox(width: 5),
-                          Text('Tap to edit',
-                              style: TextStyle(
-                                  fontSize: 11.5, color: on.withOpacity(0.6))),
-                        ]),
+                        const SizedBox(height: 2),
                       ]),
                 ),
               ),
@@ -12596,13 +12762,24 @@ class HabitCompactGrid extends StatelessWidget {
                 spacing: gap,
                 runSpacing: gap,
                 children: [
-                  for (final habit in store.habits)
-                    SizedBox(
-                      width: cardWidth,
-                      child: HabitCompactCard(
-                        key: ValueKey('compact_hab_${habit.id}'),
-                        habit: habit,
-                      ),
+                  for (var i = 0; i < store.habits.length; i++)
+                    TweenAnimationBuilder<double>(
+                      key: ValueKey('compact_entrance_${store.habits[i].id}'),
+                      tween: Tween(begin: 0, end: 1),
+                      duration:
+                          Duration(milliseconds: 180 + math.min(i, 5) * 35),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, value, child) => Opacity(
+                          opacity: value,
+                          child: Transform.translate(
+                              offset: Offset(0, 8 * (1 - value)),
+                              child: child)),
+                      child: SizedBox(
+                          width: cardWidth,
+                          child: HabitCompactCard(
+                              key:
+                                  ValueKey('compact_hab_${store.habits[i].id}'),
+                              habit: store.habits[i])),
                     ),
                 ],
               );
@@ -12618,58 +12795,52 @@ class HabitViewSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final on = onSurf(context);
+    final current = compact ? 'Grid' : 'List';
+    final alternative = compact ? 'List' : 'Grid';
     final reduce = MediaQuery.disableAnimationsOf(context);
-    Widget option(
-            {required bool selected,
-            required IconData icon,
-            required String label,
-            required VoidCallback tap}) =>
-        Semantics(
-          button: true,
-          selected: selected,
-          label: label,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(11),
-            onTap: () {
-              if (!selected) selectionHaptic();
-              tap();
-            },
-            child: AnimatedContainer(
-              duration:
-                  reduce ? Duration.zero : const Duration(milliseconds: 160),
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color:
-                    selected ? kAccent.withOpacity(0.22) : Colors.transparent,
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(
-                    color: selected
-                        ? kAccent.withOpacity(0.7)
-                        : Colors.transparent),
-              ),
-              child: Icon(icon,
-                  size: 19, color: selected ? kAccent : on.withOpacity(0.62)),
-            ),
-          ),
-        );
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-          color: on.withOpacity(0.06), borderRadius: BorderRadius.circular(14)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        option(
-            selected: compact,
-            icon: Icons.grid_view_rounded,
-            label: 'Compact view',
-            tap: () => store.setCompactHabitView(true)),
-        option(
-            selected: !compact,
-            icon: Icons.view_agenda_rounded,
-            label: 'List view',
-            tap: () => store.setCompactHabitView(false)),
-      ]),
-    );
+    return Semantics(
+        button: true,
+        label: '$current view selected. Switch to $alternative view.',
+        child: Tooltip(
+            message: 'Switch to $alternative view',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                  borderRadius: BorderRadius.circular(13),
+                  onTap: () {
+                    selectionHaptic();
+                    store.setCompactHabitView(!compact);
+                  },
+                  child: AnimatedContainer(
+                    duration: reduce
+                        ? Duration.zero
+                        : const Duration(milliseconds: 170),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                        color: kAccent.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(13),
+                        border:
+                            Border.all(color: kAccent.withValues(alpha: 0.36))),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(
+                          compact
+                              ? Icons.grid_view_rounded
+                              : Icons.view_agenda_rounded,
+                          size: 18,
+                          color: kAccent),
+                      const SizedBox(width: 7),
+                      Text(current,
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: on)),
+                      const SizedBox(width: 7),
+                      Icon(Icons.swap_horiz_rounded,
+                          size: 17, color: on.withValues(alpha: 0.64)),
+                    ]),
+                  )),
+            )));
   }
 }
 
@@ -12713,8 +12884,18 @@ class HabitTrackerPage extends StatelessWidget {
                       switchOutCurve: Curves.easeInCubic,
                       layoutBuilder: (current, previous) =>
                           current ?? const SizedBox.shrink(),
-                      transitionBuilder: (child, animation) =>
-                          FadeTransition(opacity: animation, child: child),
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                                  begin: const Offset(0, 0.025),
+                                  end: Offset.zero)
+                              .animate(CurvedAnimation(
+                                  parent: animation,
+                                  curve: Curves.easeOutCubic)),
+                          child: child,
+                        ),
+                      ),
                       child: store.compactHabitView
                           ? const HabitCompactGrid(
                               key: ValueKey('habit_compact_grid'))
