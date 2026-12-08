@@ -1,354 +1,162 @@
 # StudyFlow
 
-### A Smarter, Simpler Way to Manage Student Life
+### A simpler way to manage student life
 
-StudyFlow is an Android student productivity and academic management app built with Flutter. It brings assignments, exams, attendance, habits, class schedules, focus tools, PDFs, and Excel spreadsheets into one student-focused workspace.
+StudyFlow is an Android student productivity and academic management app built with Flutter. It brings academic planning, attendance, habits, class schedules, and focus tools together in one student-focused workspace.
 
-[![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
+[![Flutter](https://img.shields.io/badge/Flutter-3.44.8-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
 [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2?logo=dart&logoColor=white)](https://dart.dev/)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)](#)
 
-> **Get the app:** [Download the prebuilt StudyFlow APK](https://drive.google.com/file/d/1Tm89-DluVdTbvUI-81h8GvwzibCng5u0/view?usp=drivesdk)
+## Contents
 
-## Table of contents
-
-- [Why StudyFlow?](#why-studyflow)
+- [Overview](#overview)
 - [Features](#features)
-  - [Dashboard](#dashboard)
-  - [Assignments and exams](#assignments-and-exams)
-  - [Calendar](#calendar)
-  - [Attendance](#attendance)
-  - [Habits](#habits)
-  - [Tools Hub](#tools-hub)
-  - [PDF Reader](#pdf-reader)
-  - [Excel Reader](#excel-reader)
-  - [Notifications](#notifications)
-  - [Settings and profile](#settings-and-profile)
 - [Technology stack](#technology-stack)
-- [Application structure](#application-structure)
-- [Installation and setup](#installation-and-setup)
-- [Download and install the APK](#download-and-install-the-apk)
-- [Build an APK locally](#build-an-apk-locally)
-- [Build an APK with GitHub Actions](#build-an-apk-with-github-actions)
-- [Why StudyFlow is useful](#why-studyflow-is-useful)
-- [What makes StudyFlow different](#what-makes-studyflow-different)
-- [Screenshots](#screenshots)
-- [Future ideas](#future-ideas)
+- [Architecture and project structure](#architecture-and-project-structure)
+- [Development setup](#development-setup)
+- [Build an APK](#build-an-apk)
 - [Developer](#developer)
 - [License](#license)
 
-## Why StudyFlow?
+## Overview
 
-As a student, I found that keeping up with academic life often means juggling several disconnected apps. Assignments get tracked in one place, exam dates live somewhere else, attendance is hard to review, habits need another tracker, and study materials end up scattered across folders. A daily class schedule adds yet another thing to remember.
-
-I built StudyFlow to bring these everyday responsibilities together in one app. My goal was to make it easier to see what needs attention, keep useful study tools close by, and build routines without having to switch between so many applications.
+StudyFlow brings common student responsibilities into one app: review upcoming work, track attendance and habits, manage recurring classes, and focus with a timer. App data and preferences are stored locally on the device; the implemented features do not require an account.
 
 ## Features
 
-### Dashboard
+### Core academic management
 
-The dashboard greets the student according to the time of day and can show a saved name and profile picture. It brings together daily habit progress, today's scheduled classes, upcoming academic work, and summary information so it is easy to see the shape of the day. Settings and the notification center are reachable from the app's navigation and dashboard interface.
+- **Dashboard:** Shows a time-based greeting and summaries such as today's classes, habit progress, and upcoming academic work. Profile details and a profile image can also be set in the app.
+- **Assignments:** Create, edit, complete, and delete assignment entries with subject, due date, priority, and completion state. The form also supports optional time range and faculty details.
+- **Exams:** Track exam entries with subject, date, time, and classroom details, and review pending or completed work.
+- **Calendar:** Browse assignment and exam dates in a monthly calendar with distinct event markers. Selecting a date displays its related entries.
+- **Attendance Tracker:** Record attendance by date and review history, percentage summaries, and a heatmap. Attendance statuses include Present, Self Leave, and Holiday; the displayed thresholds can be configured.
 
-The dashboard is a summary: assignments, habits, and class schedules are managed in their own screens, while the dashboard surfaces the information relevant to today.
+### Productivity management
 
-### Assignments and exams
+- **Habit Tracker:** Create, edit, delete, and reorder habits; set schedules and daily targets; track binary, count-based, or time-based progress; and review history and streak information. Optional habit reminders are available.
+- **Classes Manager:** Manage recurring class schedules with weekdays, times, date ranges, and priority. Scheduled classes can appear on the dashboard.
+- **Pomodoro Timer:** Configure focus and short-break durations and cycle count, run or pause sessions, enable optional sounds and completion notifications, and view daily focus and cycle summaries.
+- **Quick Links:** Save and organize frequently used web links and open them with an external handler.
+- **Tools Hub:** Provides access to Classes Manager, Habit Tracker, Quick Links, and the Pomodoro Timer.
 
-Create, edit, complete, and delete assignment and exam entries. Entries support a title, subject, due date, priority, and completion state. Exam entries can also store time and classroom details; assignment forms support optional time ranges and faculty information. Items are organized by type and subject and can be reviewed as pending or completed work.
+### Application features
 
-Keeping deadlines and exam details together makes it easier to plan ahead and notice approaching work before it is due.
-
-### Calendar
-
-The calendar uses a monthly view to show assignment and exam dates with distinct event markers. Selecting a date reveals the related entries for that day, including their details and status. This gives students a calendar-based view of academic workload without maintaining a separate event list.
-
-### Attendance
-
-Record attendance against dates and review the resulting percentage and history. The screen includes a heatmap and progress summaries, with configurable green and yellow threshold values to make the visual status meaningful for the student's requirements. The implemented attendance statuses include **Present**, **Self Leave**, and **Holiday**.
-
-Attendance percentages and visual progress help students understand their current record. StudyFlow does not decide whether a student's attendance meets a particular institution's policy; students should compare the displayed information with their own requirements.
-
-### Habits
-
-Create, edit, delete, and reorder habits; choose an icon, schedule, and tracking style; and mark progress each day. Habits can be binary, count-based, or time-based, with daily targets and optional reminders. A habit's detail view includes calendar/history and progress visualizations, including streak information where available.
-
-Tracking a small daily action—such as reading or studying—can help students build a consistent routine alongside their coursework.
-
-### Tools Hub
-
-The Tools Hub provides quick access to several student utilities:
-
-- **Pomodoro Timer:** Configure focus and short-break durations and cycles, run or pause a focus session, and optionally use sound and completion notifications. StudyFlow also records daily focus and cycle summaries.
-- **Classes Manager:** Add and manage recurring class schedules with weekdays, start and end times, date range, and priority. The dashboard can show the classes scheduled for today.
-- **Quick Links:** Save and organize web links for frequently used learning resources, then open them through the device's browser.
-- **Habit Tracker:** Open the dedicated habit list and progress views from the hub.
-- **Excel Reader:** Open the spreadsheet library and viewer described below.
-
-### PDF Reader
-
-The built-in PDF library can discover PDFs exposed through Android shared storage and folders the student has selected. Students can search the library, refresh it, sort by name, size, or modified date, favorite and rename documents, and review file information. PDF files can be opened offline once available on the device.
-
-The reader supports in-document text search when the PDF includes a searchable text layer, page navigation, remembered reading position, vertical or horizontal reading direction, and continuous or paged scrolling. Reading preferences include light, sepia, blue, and dark backgrounds, brightness, and an option to keep the screen awake. Scanned PDFs without a text layer can still be read, but OCR search is not included.
-
-On Android, StudyFlow registers to receive PDF files through the system's **Open with** and **Share** flows. The generated Android app handles PDF `VIEW` and `SEND` intents, including content and file URIs.
-
-### Excel Reader
-
-StudyFlow includes a read-only viewer for **`.xlsx`** workbooks. A student can pick a workbook, discover workbooks in Android shared storage or selected folders, search the library, revisit recent files, and switch between worksheets. The viewer provides a scrollable spreadsheet grid, cell selection and inspection, search, zoom, gridline and text-wrapping preferences, and a keep-screen-on option.
-
-The GitHub Actions Android build registers `.xlsx` documents for Android's **Open with** flow, so a workbook shared by another app or selected in a file manager can be opened in StudyFlow when Android offers it as a compatible app. StudyFlow reads and displays workbook content; it does not edit or save spreadsheet changes. Legacy `.xls` files and `.csv` files are not supported by this reader.
-
-### Notifications
-
-StudyFlow uses local notifications for scheduled assignment and exam reminders, habit reminders, attendance reminders, and Pomodoro completion notifications. Students can enable or disable supported reminder categories and choose their reminder times in notification settings. Android may ask for notification permission, and scheduled reminders depend on the permission and alarm behavior available on the device.
-
-The app also includes an in-app notification center for reviewing its notification items. Notifications are scheduled on the device; StudyFlow does not require a notification server.
-
-### Settings and profile
-
-Settings include light and dark themes, haptic feedback, assignment swipe actions, profile details (name, photo, date of birth, and email), and notification preferences. PDF and Excel reader preferences are available in their respective reader interfaces. These settings are stored locally.
+- **Notifications:** Local scheduled reminders cover supported assignment, exam, habit, and attendance categories; Pomodoro sessions can also notify on completion. An in-app notification center and notification settings are provided. Scheduling uses device notification and alarm capabilities.
+- **Settings:** Includes theme selection, profile details, haptic feedback, assignment swipe actions, and notification preferences.
+- **Light and dark mode:** Choose either theme; the selected mode is saved locally.
+- **Local storage:** App records and settings are persisted on-device.
+- **UI interactions:** The app uses its existing animated navigation transitions, interactive controls, and responsive layouts.
 
 ## Technology stack
 
-| Technology | How StudyFlow uses it |
+| Technology or package | Current use |
 | --- | --- |
-| **Flutter** | Builds the app interface and Android application from the Flutter project. |
-| **Dart** | Implements the app, its models, screens, state, and services. |
-| **`shared_preferences`** | Stores app settings and compact local data as preferences and JSON, including assignments, habits, attendance, schedules, profile details, notification settings, and reader preferences. StudyFlow does not use SQLite. |
-| **`table_calendar`** | Provides the calendar interface used to browse assignment and exam dates. |
-| **`flutter_local_notifications`** and **`timezone`** | Schedule local reminders and completion notifications using local-time-aware scheduled dates. |
-| **`pdfrx`** | Renders PDF documents and provides PDF viewer functionality such as page navigation and text search. |
-| **`archive`** and **`xml`** | Read the ZIP package and XML parts that make up an `.xlsx` workbook. They support the Excel Reader's local parser. |
-| **`file_picker`** | Provides document selection on platforms where the Excel Reader uses the system file picker. Android uses its document-provider integration for spreadsheet selection. |
-| **`path_provider`** | Resolves app-specific filesystem directories used by local file operations. |
-| **`permission_handler`** | Supports runtime permission checks and requests used by app features such as PDF storage access. |
-| **`audioplayers`** | Plays optional Pomodoro sounds, including a selected custom sound. |
-| **`wakelock_plus`** | Keeps the screen awake when the student enables this option in a reader or focus flow. |
-| **`url_launcher`** | Opens saved Quick Links in an external handler such as a browser. |
-| **`share_plus`** | Supports sharing content from the app, including PDF sharing through the platform integration. |
-| **`intl`** | Formats dates, times, and other localized display values. |
+| **Flutter** | Application UI and Android app framework. |
+| **Dart** | Application logic, models, screens, and services. |
+| **`shared_preferences`** | Local preferences and JSON-encoded app data, including assignments, habits, attendance, schedules, profile, and settings. |
+| **`table_calendar`** | Monthly calendar interface. |
+| **`flutter_local_notifications`** and **`timezone`** | Local notification scheduling and timezone-aware scheduled dates. |
+| **`file_picker`** | Selecting a custom Pomodoro sound file. |
+| **`path_provider`** | Resolving application filesystem directories for app file operations. |
+| **`permission_handler`** | Opening app settings for notification-permission guidance. |
+| **`audioplayers`** | Playing optional Pomodoro sounds. |
+| **`url_launcher`** | Opening saved Quick Links in an external app. |
+| **`intl`** | Formatting dates and times. |
 
-## Application structure
+The dependency list in [`pubspec.yaml`](pubspec.yaml) is the source of truth for package versions and declared packages.
 
-The project keeps most general app features in `lib/main.dart`; shared models, state, screens, and reusable UI are defined there. The Excel Reader is separated into its own feature folders. The recurring class model lives in `lib/class_schedule.dart`.
+## Architecture and project structure
+
+Most application features, shared models, state, screens, and reusable UI are implemented in `lib/main.dart`. The recurring class schedule model and date helpers are in `lib/class_schedule.dart`.
+
+The root `Store` in `main.dart` extends Flutter's `ChangeNotifier`. It loads and persists application data through `SharedPreferences`, and notifies listening UI when state changes. The notification service uses `flutter_local_notifications` and `timezone` to schedule local notifications. Android-specific notification permissions, receivers, and build configuration are applied by the GitHub Actions workflow.
+
+There is intentionally no checked-in `android/` directory. GitHub Actions generates the Android project from the Flutter source, then copies in the maintained native activity and applies the notification-related Android configuration.
 
 ```text
 studyflow-app/
 ├── .github/
 │   ├── android/
-│   │   └── MainActivity.kt       # Android platform channels and document handling
+│   │   └── MainActivity.kt       # Maintained Flutter Android activity
 │   └── workflows/
-│       └── build.yml             # Generates Android project, builds and uploads APK
+│       └── build.yml             # Generates Android project and builds APK
 ├── assets/
 │   ├── fonts/                    # Bundled typefaces
-│   └── images/                   # App icon and profile image asset
+│   ├── images/                   # App image assets
+│   └── studyflow_icon.png        # Launcher icon source
 ├── lib/
-│   ├── main.dart                 # App entry point, store, most screens and features
-│   ├── class_schedule.dart       # Recurring class schedule model and date helpers
-│   └── features/
-│       └── excel_reader/
-│           ├── models/           # Workbook, worksheet, cell and folder data
-│           ├── repositories/     # Excel persistence and feature coordination
-│           ├── screens/          # Excel library and spreadsheet viewer
-│           ├── services/         # File access, folder access and XLSX parsing
-│           └── widgets/          # Spreadsheet grid, toolbar, tabs and cards
-├── test/                         # Flutter tests for app and Excel/PDF behavior
-├── pubspec.yaml                  # Dependencies, assets, fonts and app metadata
-└── pubspec.lock                  # Resolved Dart package versions
+│   ├── main.dart                 # App entry point, store, UI and app features
+│   └── class_schedule.dart       # Recurring class schedule model and helpers
+├── test/                         # Flutter tests
+├── pubspec.yaml                  # Flutter package and asset declarations
+└── pubspec.lock                  # Resolved package versions
 ```
 
-The root `Store` in `main.dart` loads and saves the app's compact local data through `SharedPreferences` and notifies the interface when data changes. Most app screens and shared widgets are currently in that same file. The Excel Reader has its own models, repository, services, screens, and widgets. Its repository coordinates file discovery, parsing, recents, and reader preferences.
+## Development setup
 
-There is no checked-in `android/` directory. The Android build workflow generates it from Flutter, then applies the native activity and manifest setup kept in `.github/android/MainActivity.kt` and the workflow itself. That Kotlin activity bridges Android document and storage APIs to Flutter through platform channels. A local Android build needs equivalent generated Android setup; see [Build an APK locally](#build-an-apk-locally).
+For Flutter development, install:
 
-## Installation and setup
+- Flutter SDK (including Dart); the CI workflow currently uses Flutter stable `3.44.8`.
+- Android Studio or another editor, plus Android SDK and Android platform/build tools.
+- Java 17 for the Android build.
+- An Android emulator or a device with USB debugging enabled to run the app.
 
-To run or build the project yourself, install:
-
-- Git
-- The Flutter SDK (which includes the Dart SDK)
-- Android SDK and Android platform/build tools
-- Android Studio or Visual Studio Code; Android Studio can install and manage the Android SDK
-
-Check that Flutter can find the required tools and licenses:
+Check the local toolchain and Android licenses:
 
 ```bash
 flutter doctor -v
 ```
 
-Clone the repository and enter the project directory:
-
-```bash
-git clone https://github.com/codebyrasheed/studyflow-app.git
-cd studyflow-app
-```
-
-`git clone` downloads the source, and `cd` moves the terminal into the project folder. If you are using a fork, replace the repository URL with your fork's URL.
-
-Install the Dart and Flutter packages declared by the project:
+Install the project packages:
 
 ```bash
 flutter pub get
 ```
 
-Connect an Android device with USB debugging enabled or start an Android emulator. Then list devices Flutter can use:
+The repository does not include generated Android Gradle files, so `flutter run` and local APK builds require generating and configuring the Android project first. The checked-in workflow is the authoritative reference for that setup. For a reproducible release APK without adding generated Android files to the repository, use [Build an APK with GitHub Actions](#with-github-actions).
 
-```bash
-flutter devices
-```
+## Build an APK
 
-Run the app in debug mode on the selected device:
+### With GitHub Actions
 
-```bash
-flutter run
-```
+The [`Build APK` workflow](.github/workflows/build.yml) runs on pushes to `main` or `master`, and can also be started manually with `workflow_dispatch`.
 
-Because this repository generates Android scaffolding in CI instead of tracking an `android/` directory, a direct `flutter run` or APK build may first require the local Android project setup described in the next section. For a build without reproducing that setup locally, use [GitHub Actions](#build-an-apk-with-github-actions).
+To run it manually:
 
-## Download and install the APK
+1. Open the [StudyFlow repository](https://github.com/codebyrasheed/studyflow-app) and select **Actions**.
+2. Choose **Build APK**, select **Run workflow**, choose the branch, and start the run.
+3. When the run completes successfully, download the **StudyFlow-APK** artifact from the run page.
+4. Extract the downloaded ZIP to get `app-release.apk`.
 
-### Download StudyFlow for Android
+The workflow checks out the project, installs Temurin Java 17 and Flutter stable `3.44.8`, and generates Android project files with `flutter create --platforms=android --project-name study_flow --org com.studyflow .`. It copies `.github/android/MainActivity.kt` into the generated project and configures notification permissions and receivers, HTTP/HTTPS query visibility, core library desugaring, and Android NDK `28.2.13676358`. It then runs `flutter pub get`, generates the launcher icon, analyzes `lib`, and builds the release APK.
 
-[**Download the StudyFlow APK from Google Drive**](https://drive.google.com/file/d/1Tm89-DluVdTbvUI-81h8GvwzibCng5u0/view?usp=drivesdk)
-
-Replace `YOUR_GOOGLE_DRIVE_APK_DOWNLOAD_LINK` above with a Google Drive link to the APK and make sure its sharing permissions allow students to download it.
-
-1. Open the Google Drive download link on an Android device (or download the APK and transfer it to the device).
-2. Download the APK.
-3. Open the downloaded APK from the notification, Downloads app, or file manager.
-4. If Android asks, allow installation from that source in the device's settings, then return to the installer.
-5. Install and launch StudyFlow.
-
-StudyFlow is distributed here as an APK. Android may require permission to install apps from the browser or file manager used to open it. This is a prebuilt release, so installing it does not require Flutter, Android Studio, or VS Code.
-
-## Build an APK locally
-
-This repository does not include generated Android Gradle files. To build on your computer, create the Android platform project first, then add StudyFlow's Android activity and document filters. The CI workflow is the most reliable reference for the extra Android manifest, notification, NDK, and PDF/XLSX intent setup.
-
-### Step 1: Clone the repository
-
-```bash
-git clone https://github.com/codebyrasheed/studyflow-app.git
-cd studyflow-app
-```
-
-### Step 2: Generate the Android project
-
-```bash
-flutter create --platforms=android --project-name study_flow --org com.studyflow .
-```
-
-This creates Flutter's Android Gradle project in the repository. The GitHub Actions workflow runs this command with the same project name and organization.
-
-Copy the native activity used by the workflow into the generated Kotlin source folder:
-
-```bash
-mkdir -p android/app/src/main/kotlin/com/studyflow/study_flow
-cp .github/android/MainActivity.kt android/app/src/main/kotlin/com/studyflow/study_flow/MainActivity.kt
-```
-
-The workflow also edits `AndroidManifest.xml` and Gradle configuration to register PDF and XLSX open-with handling, notification receivers and permissions, web intents, and the required NDK/desugaring setup. For a feature-complete local build, follow the corresponding **Register StudyFlow PDF intent filters**, **Register StudyFlow XLSX open-with support**, **Repair and verify required Android NDK**, and **Configure Android for notifications** steps in [`.github/workflows/build.yml`](.github/workflows/build.yml). These steps are run automatically by GitHub Actions.
-
-### Step 3: Install dependencies and check the environment
-
-```bash
-flutter pub get
-flutter doctor -v
-```
-
-`flutter pub get` resolves the app's dependencies. `flutter doctor -v` reports missing Flutter or Android tools before the build.
-
-### Step 4: Build a release APK
-
-```bash
-flutter build apk --release
-```
-
-Flutter compiles the release APK. The standard APK includes the supported Android ABIs in one package. Find it at:
+The APK is generated at:
 
 ```text
 build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Copy that APK to an Android device and open it to install. If Android requests it, allow installation from the file manager or browser used to open the APK.
+GitHub Actions uploads that file as the **StudyFlow-APK** artifact. The repository intentionally does not retain the generated `android/` directory.
 
-To build separate APKs for each supported CPU architecture instead:
+### Locally
 
-```bash
-flutter build apk --release --split-per-abi
-```
-
-This produces smaller, architecture-specific APKs rather than one APK containing every supported ABI. Install the APK that matches the target device's processor; the generated filenames include the ABI.
-
-To install the build directly to a connected device with USB debugging enabled:
+A local release build must use the Android project generation and configuration steps in [`.github/workflows/build.yml`](.github/workflows/build.yml); running `flutter create` alone does not apply StudyFlow's notification configuration. After generating and configuring the project, run:
 
 ```bash
-flutter install
+flutter pub get
+flutter build apk --release
 ```
 
-## Build an APK with GitHub Actions
-
-GitHub Actions is GitHub's hosted automation service. A **workflow** is a series of steps that run in a clean virtual environment. StudyFlow's existing workflow installs Java and Flutter, generates the Android project and app icon, applies StudyFlow's native Android integrations, analyzes the Dart code, builds a release APK, and uploads the APK as a downloadable artifact. You do not need to install Flutter or Android Studio on your own computer to use this route.
-
-The workflow is [`.github/workflows/build.yml`](.github/workflows/build.yml) (**Build APK**). It runs automatically on pushes to `main` or `master`, and it supports manual runs through `workflow_dispatch`.
-
-### Run it manually
-
-1. Open the [StudyFlow GitHub repository](https://github.com/codebyrasheed/studyflow-app).
-2. Select the **Actions** tab.
-3. Choose **Build APK** from the workflows list.
-4. Select **Run workflow**, choose the branch to build, and confirm with **Run workflow**.
-5. Open the new workflow run and wait for all steps to finish successfully.
-6. On the completed run page, find the **StudyFlow-APK** artifact and download it. GitHub downloads artifacts as a ZIP file.
-7. Extract the ZIP to get `app-release.apk`.
-8. Transfer the APK to an Android device and open it to install. Allow installation from that source if Android asks.
-
-### What the workflow does
-
-The workflow checks out the source, installs Temurin Java 17, and installs Flutter stable version `3.44.8` using `subosito/flutter-action`. It generates Android project files with `flutter create`, copies the checked-in `MainActivity.kt`, and patches the generated manifest to accept PDF `VIEW`/`SEND` intents and `.xlsx` `VIEW` intents. It also configures notification permissions/receivers, web URL visibility, core library desugaring, and Android NDK `28.2.13676358`.
-
-After platform setup, the workflow gets dependencies, generates the launcher icon, runs `flutter analyze lib`, and builds with `flutter build apk --release`. It retries the build up to three times when the log reports a PDFium download failure. Finally, `actions/upload-artifact@v4` publishes `build/app/outputs/flutter-apk/app-release.apk` as **StudyFlow-APK**.
-
-GitHub Actions artifacts are attached to workflow runs and may expire according to the repository's artifact retention settings. The Google Drive APK link above is a separate distribution link; it can remain stable as long as the Drive file is kept available and its sharing permissions are configured correctly.
-
-## Why StudyFlow is useful for students
-
-StudyFlow addresses a set of small but connected problems: assignment and exam dates can be missed when they live in different places; attendance is hard to assess without a record; study routines are difficult to sustain without tracking; PDFs become hard to find when scattered across folders; and daily classes are easy to forget when schedules are separate from tasks. Switching among multiple apps adds friction to all of this.
-
-By bringing these functions into one student-focused app, StudyFlow gives students a shared place to review academic dates, record attendance, build habits, check classes, focus with a timer, and read course documents.
-
-## What makes StudyFlow different
-
-StudyFlow is organized around student routines: assignment and exam tracking, attendance, habits, class scheduling, and study materials sit alongside personal productivity tools. Its local-first design stores app data on the device and does not require account creation for the implemented features. It includes its own PDF reader and a read-only `.xlsx` viewer, plus theme, haptic, and reader preferences.
-
-The trade-off is that this repository's implementation focuses on on-device data and tools; it does not provide account-based synchronization or collaboration. Students should keep their own backups of important information and documents.
-
-## Screenshots
-
-No app screenshots are currently included in the repository. Add genuine captures to `assets/screenshots/`, then replace the placeholders below with their paths:
-
-| Screen | Screenshot |
-| --- | --- |
-| Dashboard | `assets/screenshots/dashboard.png` |
-| Assignments and exams | `assets/screenshots/assignments.png` |
-| Calendar | `assets/screenshots/calendar.png` |
-| Attendance | `assets/screenshots/attendance.png` |
-| Habit Tracker | `assets/screenshots/habits.png` |
-| Tools Hub | `assets/screenshots/tools.png` |
-| PDF Reader | `assets/screenshots/pdf-reader.png` |
-| Excel Reader | `assets/screenshots/excel-reader.png` |
-
-These are suggested future image paths, not files that exist today.
-
-## Future ideas
-
-Potential future directions could include account-based backup or synchronization, more export options for student records, and broader spreadsheet format support. These are ideas only; they are not implemented features in this version.
+The resulting APK is at `build/app/outputs/flutter-apk/app-release.apk`.
 
 ## Developer
 
 **Project:** StudyFlow  
 **Developer:** Md Rasheed
 
-I developed StudyFlow as a practical response to the organization challenges students face, and as an opportunity to learn and apply Flutter development to a complete application.
+StudyFlow was developed as a practical student organization app and a Flutter learning project.
 
 ## License
 

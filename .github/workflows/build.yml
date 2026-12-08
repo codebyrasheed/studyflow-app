@@ -35,164 +35,6 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="StudyFlow"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/version "2.4.0" apply false/version "2.3.20" apply false/' android/settings.gradle.kts
 
-      - name: Register StudyFlow PDF intent filters
-        run: |
-          python3 - <<'PYEOF'
-          import xml.etree.ElementTree as ET
-
-          manifest = 'android/app/src/main/AndroidManifest.xml'
-          android_ns = 'http://schemas.android.com/apk/res/android'
-          ET.register_namespace('android', android_ns)
-          android = lambda name: '{%s}%s' % (android_ns, name)
-          tree = ET.parse(manifest)
-          root = tree.getroot()
-          application = root.find('application')
-          if application is None:
-              raise SystemExit('Generated Android manifest has no application element.')
-
-          activity = next((item for item in application.findall('activity')
-                           if item.get(android('name'), '').endswith('MainActivity')),
-                          None)
-          if activity is None:
-              raise SystemExit('Generated MainActivity was not found in the manifest.')
-
-          def is_launcher(intent_filter):
-              actions = {node.get(android('name')) for node in intent_filter.findall('action')}
-              categories = {node.get(android('name')) for node in intent_filter.findall('category')}
-              return ('android.intent.action.MAIN' in actions and
-                      'android.intent.category.LAUNCHER' in categories)
-
-          if not any(is_launcher(item) for item in activity.findall('intent-filter')):
-              raise SystemExit('Generated MAIN/LAUNCHER filter is missing.')
-
-          activity.set(android('exported'), 'true')
-          activity.set(android('launchMode'), 'singleTop')
-
-          def has_pdf_filter(action, scheme, required_categories):
-              for intent_filter in activity.findall('intent-filter'):
-                  actions = {node.get(android('name')) for node in intent_filter.findall('action')}
-                  categories = {node.get(android('name')) for node in intent_filter.findall('category')}
-                  mime_types = {node.get(android('mimeType')) for node in intent_filter.findall('data')}
-                  schemes = {node.get(android('scheme')) for node in intent_filter.findall('data')}
-                  if (action in actions and
-                      required_categories.issubset(categories) and
-                      'application/pdf' in mime_types and scheme in schemes):
-                      return True
-              return False
-
-          def ensure_pdf_filter(action, scheme, categories):
-              if has_pdf_filter(action, scheme, categories):
-                  return
-              intent_filter = ET.SubElement(activity, 'intent-filter')
-              ET.SubElement(intent_filter, 'action', {android('name'): action})
-              for category in categories:
-                  ET.SubElement(intent_filter, 'category', {android('name'): category})
-              ET.SubElement(intent_filter, 'data', {
-                  android('mimeType'): 'application/pdf',
-                  android('scheme'): scheme,
-              })
-
-          def has_pdf_mime_filter(action, required_categories):
-              for intent_filter in activity.findall('intent-filter'):
-                  actions = {node.get(android('name')) for node in intent_filter.findall('action')}
-                  categories = {node.get(android('name')) for node in intent_filter.findall('category')}
-                  data_nodes = intent_filter.findall('data')
-                  mime_types = {node.get(android('mimeType')) for node in data_nodes}
-                  schemes = {node.get(android('scheme')) for node in data_nodes if node.get(android('scheme'))}
-                  if (action in actions and
-                      required_categories.issubset(categories) and
-                      'application/pdf' in mime_types and not schemes):
-                      return True
-              return False
-
-          def ensure_pdf_mime_filter(action, categories):
-              if has_pdf_mime_filter(action, categories):
-                  return
-              intent_filter = ET.SubElement(activity, 'intent-filter')
-              ET.SubElement(intent_filter, 'action', {android('name'): action})
-              for category in categories:
-                  ET.SubElement(intent_filter, 'category', {android('name'): category})
-              ET.SubElement(intent_filter, 'data', {android('mimeType'): 'application/pdf'})
-
-          default_category = 'android.intent.category.DEFAULT'
-          browsable_category = 'android.intent.category.BROWSABLE'
-          for scheme in ('content', 'file'):
-              ensure_pdf_filter(
-                  'android.intent.action.VIEW', scheme,
-                  {default_category, browsable_category})
-          ensure_pdf_mime_filter('android.intent.action.SEND', {default_category})
-
-          if not any(is_launcher(item) for item in activity.findall('intent-filter')):
-              raise SystemExit('PDF registration removed the MAIN/LAUNCHER filter.')
-          for action, categories in (
-              ('android.intent.action.VIEW', {default_category, browsable_category}),
-          ):
-              if not all(has_pdf_filter(action, scheme, categories) for scheme in ('content', 'file')):
-                  raise SystemExit('A PDF intent filter was not generated correctly.')
-          if not has_pdf_mime_filter('android.intent.action.SEND', {default_category}):
-              raise SystemExit('The PDF ACTION_SEND filter was not generated correctly.')
-          ET.indent(tree, space='    ')
-          tree.write(manifest, encoding='utf-8', xml_declaration=True)
-          ET.parse(manifest)
-          PYEOF
-
-      - name: Register StudyFlow XLSX open-with support
-        run: |
-          python3 - <<'PYEOF'
-          import xml.etree.ElementTree as ET
-
-          manifest = 'android/app/src/main/AndroidManifest.xml'
-          android_ns = 'http://schemas.android.com/apk/res/android'
-          ET.register_namespace('android', android_ns)
-          android = lambda name: '{%s}%s' % (android_ns, name)
-          tree = ET.parse(manifest)
-          root = tree.getroot()
-          application = root.find('application')
-          if application is None:
-              raise SystemExit('Generated Android manifest has no application element.')
-          activity = next((item for item in application.findall('activity')
-                           if item.get(android('name'), '').endswith('MainActivity')),
-                          None)
-          if activity is None:
-              raise SystemExit('Generated MainActivity was not found in the manifest.')
-
-          action_name = 'android.intent.action.VIEW'
-          required_categories = {
-              'android.intent.category.DEFAULT',
-              'android.intent.category.BROWSABLE',
-          }
-          xlsx_mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-
-          def has_xlsx_filter(scheme):
-              for item in activity.findall('intent-filter'):
-                  actions = {node.get(android('name')) for node in item.findall('action')}
-                  categories = {node.get(android('name')) for node in item.findall('category')}
-                  data = item.findall('data')
-                  mime_types = {node.get(android('mimeType')) for node in data}
-                  schemes = {node.get(android('scheme')) for node in data}
-                  if (action_name in actions and required_categories.issubset(categories) and
-                      xlsx_mime in mime_types and scheme in schemes):
-                      return True
-              return False
-
-          for scheme in ('content', 'file'):
-              if not has_xlsx_filter(scheme):
-                  intent_filter = ET.SubElement(activity, 'intent-filter')
-                  ET.SubElement(intent_filter, 'action', {android('name'): action_name})
-                  for category in sorted(required_categories):
-                      ET.SubElement(intent_filter, 'category', {android('name'): category})
-                  ET.SubElement(intent_filter, 'data', {
-                      android('mimeType'): xlsx_mime,
-                      android('scheme'): scheme,
-                  })
-
-          if not all(has_xlsx_filter(scheme) for scheme in ('content', 'file')):
-              raise SystemExit('The XLSX VIEW intent filter was not generated correctly.')
-          ET.indent(tree, space='    ')
-          tree.write(manifest, encoding='utf-8', xml_declaration=True)
-          ET.parse(manifest)
-          PYEOF
-
       - name: Repair and verify required Android NDK
         shell: bash
         env:
@@ -295,15 +137,6 @@ jobs:
                   s = s.replace('</queries>', web + '    </queries>', 1)
               else:
                   s = s.replace('<application', '    <queries>\n' + web + '    </queries>\n    <application', 1)
-          storage = (
-              '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n'
-              '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n'
-              '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n'
-          )
-          if 'MANAGE_EXTERNAL_STORAGE' not in s:
-              s = s.replace('<application', storage + '    <application', 1)
-          if 'requestLegacyExternalStorage' not in s:
-              s = s.replace('<application ', '<application android:requestLegacyExternalStorage="true" ', 1)
           open(m, 'w', encoding='utf-8').write(s)
 
           g = 'android/app/build.gradle.kts'
@@ -316,8 +149,6 @@ jobs:
           print(open(m, encoding='utf-8').read())
           PYEOF
 
-      - run: flutter config --enable-native-assets || true
-
       - run: flutter pub get
 
       - name: Generate StudyFlow Launcher Icon
@@ -325,34 +156,8 @@ jobs:
 
       - run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
-      - name: Build release APK (retry PDFium download failures)
-        shell: bash
-        run: |
-          set +e
-          for attempt in 1 2 3; do
-            log_file="$(mktemp)"
-            flutter build apk --release 2>&1 | tee "$log_file"
-            build_status=${PIPESTATUS[0]}
-
-            if [ "$build_status" -eq 0 ]; then
-              rm -f "$log_file"
-              exit 0
-            fi
-
-            if ! grep -q 'Failed to download PDFium' "$log_file"; then
-              rm -f "$log_file"
-              exit "$build_status"
-            fi
-
-            rm -f "$log_file"
-            if [ "$attempt" -eq 3 ]; then
-              echo '::error::PDFium download failed after 3 build attempts.'
-              exit "$build_status"
-            fi
-
-            echo "::warning::PDFium download failed; retrying release build ($((attempt + 1))/3)."
-            sleep $((attempt * 5))
-          done
+      - name: Build release APK
+        run: flutter build apk --release
 
       - uses: actions/upload-artifact@v4
         with:

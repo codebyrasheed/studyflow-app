@@ -55,7 +55,7 @@ void main() {
       );
     });
 
-    test('two or more active tasks always classify as overload', () {
+    test('multiple events retain assignment, exam, and combined semantics', () {
       final assignment =
           calendarTask(id: 'a', title: 'Essay', type: 'Assignment', date: day);
       final secondAssignment = calendarTask(
@@ -66,15 +66,15 @@ void main() {
           calendarTask(id: 'f', title: 'Quiz', type: 'Exam', date: day);
 
       expect(app.calendarDayKind(day, [assignment, secondAssignment]),
-          app.CalendarDayKind.overload);
+          app.CalendarDayKind.assignment);
       expect(app.calendarDayKind(day, [exam, secondExam]),
-          app.CalendarDayKind.overload);
+          app.CalendarDayKind.exam);
       expect(app.calendarDayKind(day, [assignment, exam]),
-          app.CalendarDayKind.overload);
+          app.CalendarDayKind.combined);
       expect(
           app.calendarDayKind(
               day, [assignment, secondAssignment, exam, secondExam]),
-          app.CalendarDayKind.overload);
+          app.CalendarDayKind.combined);
     });
 
     test('completed events do not affect the active heatmap count', () {
@@ -188,31 +188,34 @@ void main() {
       find.byKey(ValueKey('calendar_day_${app.dayKey(today)}')),
     );
     final selectedDecoration = selectedCell.decoration! as BoxDecoration;
-    expect(selectedDecoration.color, const Color(0xFFFF9800));
+    expect(
+      (selectedDecoration.gradient! as LinearGradient).colors,
+      [const Color(0xFFD4A437), const Color(0xFFE0B54D)],
+    );
     expect(selectedDecoration.border!.top.color, app.kAccent);
     expect(find.byKey(ValueKey('calendar_today_dot_${app.dayKey(today)}')),
         findsNothing);
     expect(find.byType(TableCalendar<Object>), findsOneWidget);
 
-    Color cellColor(DateTime date) {
+    List<Color>? cellGradientColors(DateTime date) {
       final cell = tester.widget<Container>(
           find.byKey(ValueKey('calendar_day_${app.dayKey(date)}')));
-      return (cell.decoration! as BoxDecoration).color!;
+      final gradient = (cell.decoration! as BoxDecoration).gradient;
+      return gradient is LinearGradient ? gradient.colors : null;
     }
 
     exam.done = true;
     app.store.updateAssignment(exam);
     await tester.pumpAndSettle();
-    expect(cellColor(today), const Color(0xFF2196F3));
+    expect(cellGradientColors(today),
+        [const Color(0xFF2E6FA8), const Color(0xFF357BB8)]);
     expect(find.text('Networks Exam'), findsOneWidget);
     expect(find.text('Completed'), findsWidgets);
 
     assignment.date = tomorrow;
     app.store.updateAssignment(assignment);
     await tester.pumpAndSettle();
-    expect(cellColor(today), isNot(const Color(0xFF2196F3)));
-    expect(cellColor(today), isNot(const Color(0xFFF44336)));
-    expect(cellColor(today), isNot(const Color(0xFFFF9800)));
+    expect(cellGradientColors(today), isNull);
     expect(
         find.byWidgetPredicate((widget) =>
             widget is RichText &&
@@ -223,15 +226,16 @@ void main() {
       await tester.tap(find.byIcon(Icons.chevron_right_rounded).first);
       await tester.pumpAndSettle();
     }
-    expect(cellColor(tomorrow), const Color(0xFFFF9800));
-    expect(cellColor(dayAfterTomorrow), const Color(0xFFF44336));
-    expect(cellColor(emptyDate), isNot(const Color(0xFF2196F3)));
-    expect(cellColor(emptyDate), isNot(const Color(0xFFF44336)));
-    expect(cellColor(emptyDate), isNot(const Color(0xFFFF9800)));
+    expect(cellGradientColors(tomorrow),
+        [const Color(0xFF2E6FA8), const Color(0xFF357BB8)]);
+    expect(cellGradientColors(dayAfterTomorrow),
+        [const Color(0xFFB8424E), const Color(0xFFC14B58)]);
+    expect(cellGradientColors(emptyDate), isNull);
 
     app.store.deleteAssignment(assignment.id);
     await tester.pumpAndSettle();
-    expect(cellColor(tomorrow), const Color(0xFF2196F3));
+    expect(cellGradientColors(tomorrow),
+        [const Color(0xFF2E6FA8), const Color(0xFF357BB8)]);
 
     await tester.tap(find.text('Completed Report'));
     await tester.pumpAndSettle();
