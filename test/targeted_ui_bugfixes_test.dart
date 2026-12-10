@@ -97,8 +97,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'habit progress fill uses the attendance palette and stays linear',
+  testWidgets('habit progress fill uses green yellow red and stays linear',
       (tester) async {
     final today = DateTime.now();
     final key = app.dayKey(today);
@@ -126,11 +125,11 @@ void main() {
     }
 
     final low = await gradientAt(5, 1);
-    expect(low.colors, const [Color(0xFFEF4444), Color(0xFFF97316)]);
+    expect(low.colors, const [Color(0xFF047857), Color(0xFF34D399)]);
     final moderate = await gradientAt(5, 4);
-    expect(moderate.colors, const [Color(0xFFFBBF24), Color(0xFFA3E635)]);
+    expect(moderate.colors, const [Color(0xFFB45309), Color(0xFFFACC15)]);
     final high = await gradientAt(5, 5);
-    expect(high.colors, const [Color(0xFF10B981), Color(0xFF2DD4BF)]);
+    expect(high.colors, const [Color(0xFFB91C1C), Color(0xFFFB7185)]);
     expect(
         tester
             .getSize(find.byKey(const ValueKey('habit_progress_fill')))

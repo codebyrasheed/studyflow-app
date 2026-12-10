@@ -1577,9 +1577,6 @@ class _DashboardPageState extends State<DashboardPage>
       listenable: store,
       builder: (c, _) {
         final today = _now;
-        final up = store.upcoming;
-        final exams = up.where((a) => a.type == 'Exam').length;
-        final assignments = up.length - exams;
         return RevealList(
           page: 'dash',
           padding: const EdgeInsets.only(bottom: 130),
@@ -1605,43 +1602,12 @@ class _DashboardPageState extends State<DashboardPage>
             ),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 20),
-              child: HabitsTodayCard(),
+              child: TodayClassesCard(),
             ),
             const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(children: [
-                Expanded(
-                  child: _DashboardCountCard(
-                    count: exams,
-                    label: 'Upcoming Exams',
-                    icon: Icons.calendar_month_rounded,
-                    accent: kExam,
-                    onTap: () {
-                      assignmentsFilter.value = 'Exam';
-                      navIndex.value = 1;
-                    },
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _DashboardCountCard(
-                    count: assignments,
-                    label: 'Assignments Due',
-                    icon: Icons.assignment_rounded,
-                    accent: kAssign,
-                    onTap: () {
-                      assignmentsFilter.value = 'Assignment';
-                      navIndex.value = 1;
-                    },
-                  ),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 14),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 20),
-              child: TodayClassesCard(),
+              child: HabitsTodayCard(),
             ),
           ],
         );
@@ -1836,6 +1802,15 @@ class _TodayClassesCardState extends State<TodayClassesCard>
             }
             return current;
           });
+          final ongoingClass =
+              classes.fold<ClassSchedule?>(null, (current, item) {
+            if (current != null || !item.hasValidTimeRange) return current;
+            final start = DateTime(now.year, now.month, now.day,
+                item.startMinutes ~/ 60, item.startMinutes % 60);
+            final end = DateTime(now.year, now.month, now.day,
+                item.endMinutes ~/ 60, item.endMinutes % 60);
+            return !now.isBefore(start) && now.isBefore(end) ? item : null;
+          });
           final hasMore = classes.length > 3;
           final shown = _expanded ? classes : classes.take(3).toList();
           return Glass(
@@ -1908,6 +1883,7 @@ class _TodayClassesCardState extends State<TodayClassesCard>
                           schedule: shown[i],
                           now: now,
                           isNext: identical(shown[i], nextClass),
+                          animateOngoing: identical(shown[i], ongoingClass),
                           isLast: i == shown.length - 1,
                         ),
                     ],
@@ -1945,11 +1921,13 @@ class _TodayClassRow extends StatelessWidget {
   final ClassSchedule schedule;
   final DateTime now;
   final bool isNext;
+  final bool animateOngoing;
   final bool isLast;
   const _TodayClassRow({
     required this.schedule,
     required this.now,
     required this.isNext,
+    required this.animateOngoing,
     required this.isLast,
   });
 
@@ -1975,11 +1953,13 @@ class _TodayClassRow extends StatelessWidget {
                 ? _ClassTimelineState.ongoing
                 : _ClassTimelineState.completed;
     final accent = switch (state) {
+      _ClassTimelineState.completed => kPresent,
       _ClassTimelineState.ongoing => kAccent,
       _ClassTimelineState.upNext => const Color(0xFFB794F6),
       _ClassTimelineState.scheduled => classPriorityColor(schedule.priority),
       _ => classPriorityColor(schedule.priority),
     };
+    final priorityColor = classPriorityColor(schedule.priority);
     final card = AnimatedContainer(
       duration: const Duration(milliseconds: 210),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -2052,27 +2032,24 @@ class _TodayClassRow extends StatelessWidget {
                   child: Container(
                     width: 1.5,
                     height: 56,
-                    color: kAccent.withValues(alpha: 0.35),
+                    decoration: BoxDecoration(
+                      color: kAccent.withValues(alpha: 0.35),
+                      boxShadow: [
+                        BoxShadow(
+                          color: kAccent.withValues(alpha: 0.12),
+                          blurRadius: 5,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                color: state == _ClassTimelineState.ongoing
-                    ? kAccent
-                    : Colors.transparent,
-                shape: BoxShape.circle,
-                border: Border.all(color: accent, width: 1.5),
-                boxShadow: state == _ClassTimelineState.ongoing
-                    ? [
-                        BoxShadow(
-                            color: kAccent.withValues(alpha: 0.45),
-                            blurRadius: 7)
-                      ]
-                    : null,
-              ),
+            _ClassTimelineMarker(
+              key: ValueKey('class_timeline_marker_${schedule.id}'),
+              id: schedule.id,
+              priorityColor: priorityColor,
+              ongoing: state == _ClassTimelineState.ongoing && animateOngoing,
+              completed: state == _ClassTimelineState.completed,
             ),
           ]),
         ),
@@ -2083,6 +2060,111 @@ class _TodayClassRow extends StatelessWidget {
 }
 
 enum _ClassTimelineState { completed, ongoing, upNext, scheduled, unscheduled }
+
+class _ClassTimelineMarker extends StatefulWidget {
+  final String id;
+  final Color priorityColor;
+  final bool ongoing;
+  final bool completed;
+
+  const _ClassTimelineMarker({
+    super.key,
+    required this.id,
+    required this.priorityColor,
+    required this.ongoing,
+    required this.completed,
+  });
+
+  @override
+  State<_ClassTimelineMarker> createState() => _ClassTimelineMarkerState();
+}
+
+class _ClassTimelineMarkerState extends State<_ClassTimelineMarker>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncPulse();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ClassTimelineMarker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ongoing != widget.ongoing) _syncPulse();
+  }
+
+  void _syncPulse() {
+    if (widget.ongoing && _pulse == null) {
+      _pulse = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1500),
+      )..repeat(reverse: true);
+    } else if (!widget.ongoing && _pulse != null) {
+      _pulse!.dispose();
+      _pulse = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse?.dispose();
+    super.dispose();
+  }
+
+  Widget _marker({
+    required Color fill,
+    required Color border,
+    required Color glow,
+    required double glowAlpha,
+    required double blur,
+  }) =>
+      Container(
+        key: ValueKey('class_timeline_marker_dot_${widget.id}'),
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: fill,
+          shape: BoxShape.circle,
+          border: Border.all(color: border, width: 1.5),
+          boxShadow: [
+            BoxShadow(
+              color: glow.withValues(alpha: glowAlpha),
+              blurRadius: blur,
+            ),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.ongoing) {
+      return _marker(
+        fill: Colors.transparent,
+        border: widget.priorityColor,
+        glow: widget.priorityColor,
+        glowAlpha: widget.completed ? 0.25 : 0.14,
+        blur: widget.completed ? 6 : 4,
+      );
+    }
+
+    final pulse = _pulse!;
+    return AnimatedBuilder(
+      animation: pulse,
+      builder: (context, _) {
+        final value = Curves.easeInOut.transform(pulse.value);
+        return _marker(
+          fill: kPresent.withValues(alpha: 0.28 + value * 0.58),
+          border: kPresent.withValues(alpha: 0.7 + value * 0.3),
+          glow: kPresent,
+          glowAlpha: 0.14 + value * 0.3,
+          blur: 3 + value * 5,
+        );
+      },
+    );
+  }
+}
 
 class _ClassStateBadge extends StatelessWidget {
   final _ClassTimelineState state;
@@ -4871,7 +4953,11 @@ class _AssignmentSummaryCard extends StatelessWidget {
 
 class _AssignmentStatusIndicator extends StatelessWidget {
   final Assignment assignment;
-  const _AssignmentStatusIndicator({required this.assignment});
+  final bool compact;
+  const _AssignmentStatusIndicator({
+    required this.assignment,
+    this.compact = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -4891,19 +4977,19 @@ class _AssignmentStatusIndicator extends StatelessWidget {
       _ => Icons.calendar_today_rounded,
     };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 5 : 7, vertical: 3),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.13),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: color.withValues(alpha: 0.2)),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 12, color: color),
-        const SizedBox(width: 4),
+        Icon(icon, size: compact ? 10 : 12, color: color),
+        SizedBox(width: compact ? 3 : 4),
         Text(status,
             style: TextStyle(
                 fontFamily: 'Montserrat',
-                fontSize: 10,
+                fontSize: compact ? 9 : 10,
                 height: 1,
                 fontWeight: FontWeight.w600,
                 color: color)),
@@ -5042,26 +5128,86 @@ class _AssignmentTaskCard extends StatelessWidget {
                           fontSize: 11.5, color: on.withValues(alpha: 0.68))),
                 ),
               const SizedBox(height: 5),
-              Wrap(
-                spacing: 7,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Pill(assignment.type, typeColor(assignment.type)),
-                  _AssignmentStatusIndicator(assignment: assignment),
-                  Container(
-                      width: 1, height: 14, color: on.withValues(alpha: 0.24)),
-                  Text(
-                    DateFormat('EEE, d MMM yyyy').format(assignment.date),
-                    style: TextStyle(
-                      fontFamily: 'Montserrat',
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w500,
-                      color: on.withValues(alpha: 0.68),
+              if (assignment.type == 'Assignment')
+                LayoutBuilder(builder: (context, constraints) {
+                  final compact = constraints.maxWidth < 250;
+                  final dateColor = onSurf(context);
+                  final dateBackground =
+                      kAssign.withValues(alpha: isDark(context) ? 0.12 : 0.1);
+                  final dateBorder =
+                      kAssign.withValues(alpha: isDark(context) ? 0.25 : 0.2);
+                  return FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Pill(compact ? 'Asgmt' : 'Assignment', kAssign),
+                      SizedBox(width: compact ? 4 : 7),
+                      _AssignmentStatusIndicator(
+                          assignment: assignment, compact: compact),
+                      SizedBox(width: compact ? 4 : 7),
+                      Container(
+                          key: ValueKey(
+                              'assignment_date_separator_${assignment.id}'),
+                          width: 1,
+                          height: 14,
+                          color: on.withValues(alpha: 0.24)),
+                      SizedBox(width: compact ? 4 : 7),
+                      Container(
+                        key: ValueKey('assignment_date_chip_${assignment.id}'),
+                        padding: EdgeInsets.symmetric(
+                            horizontal: compact ? 5 : 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: dateBackground,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: dateBorder),
+                          boxShadow: [
+                            BoxShadow(
+                              color: kAssign.withValues(
+                                  alpha: isDark(context) ? 0.08 : 0.05),
+                              blurRadius: 5,
+                            ),
+                          ],
+                        ),
+                        child: Text(
+                          DateFormat('EEE, d MMM').format(assignment.date),
+                          key: ValueKey('assignment_date_${assignment.id}'),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontFamily: 'Montserrat',
+                            fontSize: compact ? 9.5 : 10.5,
+                            height: 1,
+                            fontWeight: FontWeight.w500,
+                            color: dateColor.withValues(alpha: 0.88),
+                          ),
+                        ),
+                      ),
+                    ]),
+                  );
+                })
+              else
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Pill(assignment.type, typeColor(assignment.type)),
+                    _AssignmentStatusIndicator(assignment: assignment),
+                    Container(
+                        width: 1,
+                        height: 14,
+                        color: on.withValues(alpha: 0.24)),
+                    Text(
+                      DateFormat('EEE, d MMM yyyy').format(assignment.date),
+                      style: TextStyle(
+                        fontFamily: 'Montserrat',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: on.withValues(alpha: 0.68),
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
             ]),
           ),
           IconButton(
@@ -8239,79 +8385,20 @@ BoxDecoration squareDeco(HDay st, Color on) {
   }
 }
 
-class _DashboardCountCard extends StatelessWidget {
-  final int count;
-  final String label;
-  final IconData icon;
-  final Color accent;
-  final VoidCallback onTap;
-
-  const _DashboardCountCard({
-    required this.count,
-    required this.label,
-    required this.icon,
-    required this.accent,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final on = onSurf(context);
-    final radius = BorderRadius.circular(18);
-    return Material(
-      color: accent.withValues(alpha: isDark(context) ? 0.12 : 0.1),
-      borderRadius: radius,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: radius,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 74),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            border: Border.all(color: accent.withValues(alpha: 0.24)),
-          ),
-          child: Row(children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.17),
-                borderRadius: BorderRadius.circular(13),
-              ),
-              child: Icon(icon, color: accent, size: 20),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('$count',
-                      style: TextStyle(
-                          color: accent,
-                          fontSize: 23,
-                          height: 1,
-                          fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 4),
-                  Text(label,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: on.withValues(alpha: 0.76),
-                          fontSize: 10.5,
-                          height: 1.1,
-                          fontWeight: FontWeight.w600)),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded,
-                color: on.withValues(alpha: 0.48), size: 19),
-          ]),
-        ),
-      ),
-    );
+(Color, Color) _habitProgressGradient(int percent, bool dark) {
+  if (percent >= 100) {
+    return dark
+        ? (const Color(0xFFB91C1C), const Color(0xFFFB7185))
+        : (const Color(0xFFB91C1C), const Color(0xFFDC2626));
   }
+  if (percent >= store.thYellow) {
+    return dark
+        ? (const Color(0xFFB45309), const Color(0xFFFACC15))
+        : (const Color(0xFFA16207), const Color(0xFFEAB308));
+  }
+  return dark
+      ? (const Color(0xFF047857), const Color(0xFF34D399))
+      : (const Color(0xFF047857), const Color(0xFF059669));
 }
 
 class HabitsTodayCard extends StatelessWidget {
@@ -8336,7 +8423,10 @@ class HabitsTodayCard extends StatelessWidget {
         final total = active.length;
         final done = active.where((h) => h.days.contains(key)).length;
         final pct = total == 0 ? 0 : (done * 100 / total).round();
-        final progressGradient = attendanceGradient(pct.toDouble());
+        final progressGradient = _habitProgressGradient(
+          pct,
+          isDark(context),
+        );
         final allDone = total > 0 && done == total;
         final statusMessage = total == 0
             ? store.habits.isEmpty
@@ -8406,29 +8496,52 @@ class HabitsTodayCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          TweenAnimationBuilder<double>(
-                            tween: Tween<double>(begin: 0, end: pct / 100),
+                          TweenAnimationBuilder<Color?>(
+                            tween: ColorTween(end: progressGradient.$1),
                             duration: reduceMotion
                                 ? Duration.zero
                                 : const Duration(milliseconds: 420),
-                            curve: Curves.easeOutCubic,
-                            builder: (context, progress, _) => Container(
-                              width: constraints.maxWidth * progress,
-                              height: 29,
-                              key: const ValueKey('habit_progress_fill'),
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [
-                                    progressGradient.$1,
-                                    progressGradient.$2,
-                                  ],
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                      color: progressGradient.$1
-                                          .withValues(alpha: 0.2),
-                                      blurRadius: 8)
-                                ],
+                            curve: Curves.easeInOut,
+                            builder: (context, firstColor, _) =>
+                                TweenAnimationBuilder<Color?>(
+                              tween: ColorTween(end: progressGradient.$2),
+                              duration: reduceMotion
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 420),
+                              curve: Curves.easeInOut,
+                              builder: (context, secondColor, _) =>
+                                  TweenAnimationBuilder<double>(
+                                tween: Tween<double>(begin: 0, end: pct / 100),
+                                duration: reduceMotion
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 420),
+                                curve: Curves.easeOutCubic,
+                                builder: (context, progress, _) {
+                                  final start =
+                                      firstColor ?? progressGradient.$1;
+                                  final end =
+                                      secondColor ?? progressGradient.$2;
+                                  final glow = Color.lerp(start, end, 0.45)!;
+                                  return Container(
+                                    width: constraints.maxWidth * progress,
+                                    height: 29,
+                                    key: const ValueKey('habit_progress_fill'),
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [start, end],
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: glow.withValues(
+                                              alpha: isDark(context)
+                                                  ? 0.22
+                                                  : 0.12),
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                           ),

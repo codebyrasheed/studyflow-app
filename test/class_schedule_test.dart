@@ -326,8 +326,8 @@ void main() {
 
         expect(find.text('Dashboard'), findsOneWidget);
         expect(find.text('Today\'s Habits Progress'), findsOneWidget);
-        expect(find.text('Upcoming Exams'), findsOneWidget);
-        expect(find.text('Assignments Due'), findsOneWidget);
+        expect(find.text('Upcoming Exams'), findsNothing);
+        expect(find.text('Assignments Due'), findsNothing);
         expect(tester.takeException(), isNull);
       }
     }
