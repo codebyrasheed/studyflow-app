@@ -1213,19 +1213,15 @@ class PageHeader extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: titleSize,
-                            fontWeight: FontWeight.w800,
-                            color: on)),
+                    _GradientSectionTitle(title, fontSize: titleSize),
                     const SizedBox(height: 2),
                     Text(subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
+                            fontFamily: 'Montserrat',
                             fontSize: subtitleSize,
+                            fontWeight: FontWeight.w400,
                             color: on.withOpacity(0.6))),
                   ],
                 ),
@@ -1243,6 +1239,42 @@ class PageHeader extends StatelessWidget {
           ],
         );
       }),
+    );
+  }
+}
+
+class _GradientSectionTitle extends StatelessWidget {
+  final String text;
+  final double fontSize;
+  const _GradientSectionTitle(this.text, {required this.fontSize});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = isDark(context);
+    return ShaderMask(
+      blendMode: BlendMode.srcIn,
+      shaderCallback: (bounds) => LinearGradient(
+        colors: dark
+            ? const [Colors.white, Color(0xFFD7C6FF)]
+            : const [Color(0xFF3C285E), Color(0xFF7655B6)],
+      ).createShader(bounds),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontFamily: 'Montserrat',
+          fontSize: fontSize,
+          fontWeight: FontWeight.w800,
+          color: Colors.white,
+          shadows: [
+            Shadow(
+              color: kAccent.withValues(alpha: dark ? 0.2 : 0.12),
+              blurRadius: 8,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1381,7 +1413,7 @@ class Shell extends StatelessWidget {
           ),
           bottomNavigationBar: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
               child: ValueListenableBuilder<int>(
                 valueListenable: navIndex,
                 builder: (c, idx, _) =>
@@ -1428,7 +1460,7 @@ class NavBar extends StatelessWidget {
                 duration:
                     reduce ? Duration.zero : const Duration(milliseconds: 210),
                 curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.symmetric(vertical: 8),
                 decoration: BoxDecoration(
                   color: sel ? kAccent.withOpacity(0.28) : Colors.transparent,
                   borderRadius: BorderRadius.circular(22),
@@ -1571,20 +1603,40 @@ class _DashboardPageState extends State<DashboardPage>
                 onTap: () => openScreen(c, const MyProfilePage()),
               ),
             ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 20),
+              child: HabitsTodayCard(),
+            ),
+            const SizedBox(height: 10),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: HabitsTodayCard(
-                examCount: exams,
-                assignmentCount: assignments,
-                onExamsTap: () {
-                  assignmentsFilter.value = 'Exam';
-                  navIndex.value = 1;
-                },
-                onAssignmentsTap: () {
-                  assignmentsFilter.value = 'Assignment';
-                  navIndex.value = 1;
-                },
-              ),
+              child: Row(children: [
+                Expanded(
+                  child: _DashboardCountCard(
+                    count: exams,
+                    label: 'Upcoming Exams',
+                    icon: Icons.calendar_month_rounded,
+                    accent: kExam,
+                    onTap: () {
+                      assignmentsFilter.value = 'Exam';
+                      navIndex.value = 1;
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _DashboardCountCard(
+                    count: assignments,
+                    label: 'Assignments Due',
+                    icon: Icons.assignment_rounded,
+                    accent: kAssign,
+                    onTap: () {
+                      assignmentsFilter.value = 'Assignment';
+                      navIndex.value = 1;
+                    },
+                  ),
+                ),
+              ]),
             ),
             const SizedBox(height: 14),
             const Padding(
@@ -1652,7 +1704,7 @@ class _DashboardProfileCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 14),
-          Container(width: 1, height: 64, color: on.withValues(alpha: 0.2)),
+          Container(width: 1, height: 64, color: on.withValues(alpha: 0.16)),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -1685,6 +1737,14 @@ class _DashboardProfileCard extends StatelessWidget {
                           fontSize: 11.5,
                           height: 1.25)),
                 ],
+                const SizedBox(height: 3),
+                Text('GitHub · github.com/codebyrasheed',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: on.withValues(alpha: 0.62),
+                        fontSize: 10.5,
+                        height: 1.2)),
               ],
             ),
           ),
@@ -1726,7 +1786,7 @@ class TodayClassesCard extends StatefulWidget {
 
 class _TodayClassesCardState extends State<TodayClassesCard>
     with WidgetsBindingObserver {
-  Timer? _midnightTimer;
+  Timer? _clockTimer;
   DateTime _today = dateOnly(DateTime.now());
   bool _expanded = false;
 
@@ -1734,13 +1794,13 @@ class _TodayClassesCardState extends State<TodayClassesCard>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _scheduleMidnightRefresh();
+    _scheduleClockRefresh();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _midnightTimer?.cancel();
+    _clockTimer?.cancel();
     super.dispose();
   }
 
@@ -1749,17 +1809,18 @@ class _TodayClassesCardState extends State<TodayClassesCard>
     if (state == AppLifecycleState.resumed) _refreshDate();
   }
 
-  void _scheduleMidnightRefresh() {
-    _midnightTimer?.cancel();
+  void _scheduleClockRefresh() {
+    _clockTimer?.cancel();
     final now = DateTime.now();
-    final nextMidnight = DateTime(now.year, now.month, now.day + 1);
-    _midnightTimer = Timer(nextMidnight.difference(now), _refreshDate);
+    final nextMinute =
+        DateTime(now.year, now.month, now.day, now.hour, now.minute + 1);
+    _clockTimer = Timer(nextMinute.difference(now), _refreshDate);
   }
 
   void _refreshDate() {
     if (!mounted) return;
     setState(() => _today = dateOnly(DateTime.now()));
-    _scheduleMidnightRefresh();
+    _scheduleClockRefresh();
   }
 
   void _openManager(BuildContext context) =>
@@ -1771,6 +1832,18 @@ class _TodayClassesCardState extends State<TodayClassesCard>
         builder: (context, _) {
           final on = onSurf(context);
           final classes = store.classesFor(_today);
+          final now = DateTime.now();
+          final nextClass = classes.where((item) {
+            if (!item.hasValidTimeRange) return false;
+            final start = DateTime(now.year, now.month, now.day,
+                item.startMinutes ~/ 60, item.startMinutes % 60);
+            return start.isAfter(now);
+          }).fold<ClassSchedule?>(null, (current, item) {
+            if (current == null || item.startMinutes < current.startMinutes) {
+              return item;
+            }
+            return current;
+          });
           final hasMore = classes.length > 3;
           final shown = _expanded ? classes : classes.take(3).toList();
           return Glass(
@@ -1813,9 +1886,23 @@ class _TodayClassesCardState extends State<TodayClassesCard>
               ]),
               const SizedBox(height: 10),
               if (shown.isEmpty)
-                Text('No classes scheduled for today.',
-                    style: TextStyle(
-                        fontSize: 13, color: on.withValues(alpha: 0.68)))
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 15),
+                  decoration: BoxDecoration(
+                    color:
+                        on.withValues(alpha: isDark(context) ? 0.045 : 0.035),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(children: [
+                    Icon(Icons.event_available_rounded,
+                        size: 24, color: on.withValues(alpha: 0.5)),
+                    const SizedBox(height: 5),
+                    Text('No classes scheduled for today.',
+                        style: TextStyle(
+                            fontSize: 12.5, color: on.withValues(alpha: 0.68))),
+                  ]),
+                )
               else
                 AnimatedSize(
                   duration: const Duration(milliseconds: 260),
@@ -1824,10 +1911,13 @@ class _TodayClassesCardState extends State<TodayClassesCard>
                   child: Column(
                     key: ValueKey(_expanded),
                     children: [
-                      for (final item in shown) ...[
-                        _TodayClassRow(schedule: item),
-                        if (item != shown.last) const SizedBox(height: 6),
-                      ],
+                      for (var i = 0; i < shown.length; i++)
+                        _TodayClassRow(
+                          schedule: shown[i],
+                          now: now,
+                          isNext: identical(shown[i], nextClass),
+                          isLast: i == shown.length - 1,
+                        ),
                     ],
                   ),
                 ),
@@ -1861,21 +1951,68 @@ class _TodayClassesCardState extends State<TodayClassesCard>
 
 class _TodayClassRow extends StatelessWidget {
   final ClassSchedule schedule;
-  const _TodayClassRow({required this.schedule});
+  final DateTime now;
+  final bool isNext;
+  final bool isLast;
+  const _TodayClassRow({
+    required this.schedule,
+    required this.now,
+    required this.isNext,
+    required this.isLast,
+  });
 
   @override
   Widget build(BuildContext context) {
     final on = onSurf(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    final valid = schedule.hasValidTimeRange;
+    final start = valid
+        ? DateTime(now.year, now.month, now.day, schedule.startMinutes ~/ 60,
+            schedule.startMinutes % 60)
+        : null;
+    final end = valid
+        ? DateTime(now.year, now.month, now.day, schedule.endMinutes ~/ 60,
+            schedule.endMinutes % 60)
+        : null;
+    final state = !valid
+        ? _ClassTimelineState.unscheduled
+        : now.isBefore(start!)
+            ? isNext
+                ? _ClassTimelineState.upNext
+                : _ClassTimelineState.scheduled
+            : now.isBefore(end!)
+                ? _ClassTimelineState.ongoing
+                : _ClassTimelineState.completed;
+    final accent = switch (state) {
+      _ClassTimelineState.ongoing => kAccent,
+      _ClassTimelineState.upNext => const Color(0xFFB794F6),
+      _ClassTimelineState.scheduled => classPriorityColor(schedule.priority),
+      _ => classPriorityColor(schedule.priority),
+    };
+    final card = AnimatedContainer(
+      duration: const Duration(milliseconds: 210),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
         color: on.withValues(alpha: isDark(context) ? 0.055 : 0.045),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: state == _ClassTimelineState.ongoing
+              ? kAccent.withValues(alpha: 0.7)
+              : on.withValues(alpha: 0.07),
+        ),
+        boxShadow: state == _ClassTimelineState.ongoing
+            ? [
+                BoxShadow(
+                  color: kAccent.withValues(alpha: 0.15),
+                  blurRadius: 14,
+                  spreadRadius: 1,
+                )
+              ]
+            : null,
       ),
       child: Row(children: [
         Container(
           width: 4,
-          height: 36,
+          height: 38,
           decoration: BoxDecoration(
             color: classPriorityColor(schedule.priority),
             borderRadius: BorderRadius.circular(4),
@@ -1889,16 +2026,108 @@ class _TodayClassRow extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontSize: 13.5, fontWeight: FontWeight.w700, color: on)),
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: state == _ClassTimelineState.completed
+                        ? on.withValues(alpha: 0.62)
+                        : on)),
             const SizedBox(height: 2),
             Text(
-                '${schedule.classroom}  ·  ${classTimeLabel(schedule.startMinutes)} – ${classTimeLabel(schedule.endMinutes)}',
+                '${schedule.classroom.isEmpty ? 'Room not set' : schedule.classroom}  ·  ${valid ? '${classTimeLabel(schedule.startMinutes)} – ${classTimeLabel(schedule.endMinutes)}' : 'Time not set'}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontSize: 11.5, color: on.withValues(alpha: 0.65))),
           ]),
         ),
+        if (state != _ClassTimelineState.unscheduled &&
+            state != _ClassTimelineState.scheduled) ...[
+          const SizedBox(width: 7),
+          _ClassStateBadge(state: state, accent: accent),
+        ],
+      ]),
+    );
+    return Padding(
+      padding: EdgeInsets.only(bottom: isLast ? 0 : 7),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        SizedBox(
+          width: 20,
+          height: 56,
+          child: Stack(alignment: Alignment.center, children: [
+            if (!isLast)
+              Positioned.fill(
+                child: Center(
+                  child: Container(
+                    width: 1.5,
+                    height: 56,
+                    color: kAccent.withValues(alpha: 0.35),
+                  ),
+                ),
+              ),
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: state == _ClassTimelineState.ongoing
+                    ? kAccent
+                    : Colors.transparent,
+                shape: BoxShape.circle,
+                border: Border.all(color: accent, width: 1.5),
+                boxShadow: state == _ClassTimelineState.ongoing
+                    ? [
+                        BoxShadow(
+                            color: kAccent.withValues(alpha: 0.45),
+                            blurRadius: 7)
+                      ]
+                    : null,
+              ),
+            ),
+          ]),
+        ),
+        Expanded(child: card),
+      ]),
+    );
+  }
+}
+
+enum _ClassTimelineState { completed, ongoing, upNext, scheduled, unscheduled }
+
+class _ClassStateBadge extends StatelessWidget {
+  final _ClassTimelineState state;
+  final Color accent;
+  const _ClassStateBadge({required this.state, required this.accent});
+
+  @override
+  Widget build(BuildContext context) {
+    final label = switch (state) {
+      _ClassTimelineState.completed => 'DONE',
+      _ClassTimelineState.ongoing => 'ONGOING',
+      _ClassTimelineState.upNext => 'UP NEXT',
+      _ClassTimelineState.scheduled => '',
+      _ClassTimelineState.unscheduled => '',
+    };
+    final icon = switch (state) {
+      _ClassTimelineState.completed => Icons.check_rounded,
+      _ClassTimelineState.ongoing => Icons.circle,
+      _ClassTimelineState.upNext => Icons.schedule_rounded,
+      _ClassTimelineState.scheduled => Icons.schedule_rounded,
+      _ClassTimelineState.unscheduled => Icons.help_outline_rounded,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 11, color: accent),
+        const SizedBox(width: 4),
+        Text(label,
+            style: TextStyle(
+                fontSize: 8.5,
+                letterSpacing: 0.2,
+                fontWeight: FontWeight.w800,
+                color: accent)),
       ]),
     );
   }
@@ -4594,59 +4823,94 @@ String assignmentTimeLabel(Assignment assignment) => taskTimeRange(
       legacy: assignment.examTime,
     );
 
-class _AssignmentSection extends StatelessWidget {
-  final String title;
+class _AssignmentSummaryCard extends StatelessWidget {
+  final int count;
+  final String label;
   final IconData icon;
-  final List<Assignment> items;
-  final bool swipe;
-  final bool completed;
+  final Color accent;
 
-  const _AssignmentSection({
-    super.key,
-    required this.title,
+  const _AssignmentSummaryCard({
+    required this.count,
+    required this.label,
     required this.icon,
-    required this.items,
-    required this.swipe,
-    this.completed = false,
+    required this.accent,
   });
 
   @override
   Widget build(BuildContext context) {
     final on = onSurf(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-      child: Glass(
-        radius: 22,
-        padding: const EdgeInsets.all(12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Icon(icon, size: 18, color: kAccent),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(title,
-                  style: TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w800, color: on)),
-            ),
-            Text('${items.length}',
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: on.withValues(alpha: 0.58))),
-          ]),
-          const SizedBox(height: 10),
-          for (var index = 0; index < items.length; index++)
-            Reveal(
-              id: 'assignment-task-${items[index].id}',
-              index: index,
-              child: _AssignmentTaskCard(
-                key: ValueKey('task_${items[index].id}'),
-                assignment: items[index],
-                swipe: swipe,
-                completed: completed,
-              ),
-            ),
+    return Glass(
+      radius: 18,
+      opacity: isDark(context) ? 0.14 : 0.72,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(icon, size: 17, color: accent),
+          const SizedBox(width: 5),
+          Text(count.toString().padLeft(2, '0'),
+              style: TextStyle(
+                  fontFamily: 'Montserrat',
+                  fontSize: 17,
+                  height: 1,
+                  fontWeight: FontWeight.w700,
+                  color: on)),
         ]),
+        const SizedBox(height: 5),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(label,
+              maxLines: 1,
+              style: TextStyle(
+                  fontFamily: 'Montserrat',
+                  fontSize: 10.5,
+                  height: 1,
+                  fontWeight: FontWeight.w500,
+                  color: on.withValues(alpha: 0.76))),
+        ),
+      ]),
+    );
+  }
+}
+
+class _AssignmentStatusIndicator extends StatelessWidget {
+  final Assignment assignment;
+  const _AssignmentStatusIndicator({required this.assignment});
+
+  @override
+  Widget build(BuildContext context) {
+    final status = assignment.done
+        ? 'Completed'
+        : dateOnly(assignment.date).isBefore(dateOnly(DateTime.now()))
+            ? 'Pending'
+            : 'Upcoming';
+    final color = switch (status) {
+      'Completed' => kHabit,
+      'Pending' => const Color(0xFFE9A640),
+      _ => const Color(0xFF69AFFF),
+    };
+    final icon = switch (status) {
+      'Completed' => Icons.check_circle_outline_rounded,
+      'Pending' => Icons.schedule_rounded,
+      _ => Icons.calendar_today_rounded,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.2)),
       ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 12, color: color),
+        const SizedBox(width: 4),
+        Text(status,
+            style: TextStyle(
+                fontFamily: 'Montserrat',
+                fontSize: 10,
+                height: 1,
+                fontWeight: FontWeight.w600,
+                color: color)),
+      ]),
     );
   }
 }
@@ -4720,7 +4984,7 @@ class _AssignmentTaskCard extends StatelessWidget {
     if (time.isNotEmpty) locationAndTime.add(time);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
       child: Glass(
         key: ValueKey('assignment_card_${assignment.id}'),
         radius: 18,
@@ -4742,28 +5006,34 @@ class _AssignmentTaskCard extends StatelessWidget {
           Expanded(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text.rich(
-                TextSpan(children: [
-                  TextSpan(
-                    text: assignmentHeading(assignment),
+              Wrap(
+                spacing: 5,
+                runSpacing: 1,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    assignmentHeading(assignment),
+                    softWrap: true,
                     style: TextStyle(
+                      fontFamily: 'Montserrat',
                       fontSize: 14,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       color: muted,
                       decoration: completed ? TextDecoration.lineThrough : null,
                     ),
                   ),
                   if (assignment.faculty.trim().isNotEmpty)
-                    TextSpan(
-                      text: '  ·  ${assignment.faculty.trim()}',
+                    Text(
+                      '·  ${assignment.faculty.trim()}',
+                      softWrap: true,
                       style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w400,
-                          color: on.withValues(alpha: 0.58)),
+                        fontFamily: 'Montserrat',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w400,
+                        color: on.withValues(alpha: 0.7),
+                      ),
                     ),
-                ]),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                ],
               ),
               if (locationAndTime.isNotEmpty)
                 Padding(
@@ -4775,18 +5045,26 @@ class _AssignmentTaskCard extends StatelessWidget {
                           fontSize: 11.5, color: on.withValues(alpha: 0.68))),
                 ),
               const SizedBox(height: 5),
-              Row(children: [
-                Pill(assignment.type, typeColor(assignment.type)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                      DateFormat('EEE, d MMM yyyy').format(assignment.date),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 11.5, color: on.withValues(alpha: 0.62))),
-                ),
-              ]),
+              Wrap(
+                spacing: 7,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Pill(assignment.type, typeColor(assignment.type)),
+                  _AssignmentStatusIndicator(assignment: assignment),
+                  Container(
+                      width: 1, height: 14, color: on.withValues(alpha: 0.24)),
+                  Text(
+                    DateFormat('EEE, d MMM yyyy').format(assignment.date),
+                    style: TextStyle(
+                      fontFamily: 'Montserrat',
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: on.withValues(alpha: 0.68),
+                    ),
+                  ),
+                ],
+              ),
             ]),
           ),
           IconButton(
@@ -4813,6 +5091,118 @@ class _AssignmentTaskCard extends StatelessWidget {
   }
 }
 
+class _AssignmentSegmentedControl extends StatelessWidget {
+  final String selected;
+  final ValueChanged<String> onSelected;
+  final bool reduceMotion;
+
+  const _AssignmentSegmentedControl({
+    required this.selected,
+    required this.onSelected,
+    required this.reduceMotion,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const values = ['All', 'Assignment', 'Exam'];
+    const labels = ['All', 'Assignments', 'Exams'];
+    const icons = [
+      Icons.grid_view_rounded,
+      Icons.assignment_outlined,
+      Icons.school_outlined,
+    ];
+    final index = values.indexOf(selected).clamp(0, values.length - 1);
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF24153F), Color(0xFF34205C)],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+      ),
+      child: Stack(children: [
+        AnimatedAlign(
+          duration:
+              reduceMotion ? Duration.zero : const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment(index - 1, 0),
+          child: FractionallySizedBox(
+            widthFactor: 1 / values.length,
+            heightFactor: 1,
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFA343F2), Color(0xFF7445E8)],
+                ),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                boxShadow: [
+                  BoxShadow(
+                      color: kAccent.withValues(alpha: 0.25), blurRadius: 9)
+                ],
+              ),
+            ),
+          ),
+        ),
+        Row(
+          children: List.generate(values.length, (i) {
+            final active = i == index;
+            return Expanded(
+              child: Semantics(
+                key: ValueKey('assignment_filter_${values[i]}'),
+                button: true,
+                selected: active,
+                label: labels[i],
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () {
+                      if (!active) selectionHaptic();
+                      onSelected(values[i]);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(icons[i], size: 15, color: Colors.white),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(labels[i],
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontFamily: 'Montserrat',
+                                    fontSize: 11.5,
+                                    height: 1,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white
+                                        .withValues(alpha: active ? 1 : 0.84),
+                                  )),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ),
+      ]),
+    );
+  }
+}
+
 class AssignmentsPage extends StatefulWidget {
   const AssignmentsPage({super.key});
   @override
@@ -4829,25 +5219,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         final all = store.sorted
             .where((a) => filter == 'All' || a.type == filter)
             .toList();
-        final upcoming = all.where((a) => !a.done).toList();
-        // Assignment records do not currently store a completion timestamp, so
-        // keep the existing stable due-date order instead of inventing one.
-        final done = all.where((a) => a.done).toList();
-        final upcomingAssignments = upcoming
+        final assignmentCount = store.assignments
             .where((assignment) => assignment.type == 'Assignment')
-            .toList();
-        final upcomingExams =
-            upcoming.where((assignment) => assignment.type == 'Exam').toList();
-        final completedAssignments = done
-            .where((assignment) => assignment.type == 'Assignment')
-            .toList();
-        final completedExams =
-            done.where((assignment) => assignment.type == 'Exam').toList();
-        final completed = filter == 'All'
-            ? done
-            : filter == 'Exam'
-                ? completedExams
-                : completedAssignments;
+            .length;
+        final examCount = store.assignments
+            .where((assignment) => assignment.type == 'Exam')
+            .length;
+        final reduceMotion = MediaQuery.disableAnimationsOf(c);
         return Stack(children: [
           Positioned.fill(
             child: RevealList(
@@ -4859,17 +5237,42 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   subtitle: 'Exams & deadlines by date',
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-                  child: Wrap(
-                    spacing: 8,
-                    children: ['All', 'Exam', 'Assignment'].map((f) {
-                      return ChoiceChip(
-                        label: Text(f == 'All' ? 'All' : '${f}s'),
-                        selected: filter == f,
-                        selectedColor: kAccent.withOpacity(0.35),
-                        onSelected: (_) => assignmentsFilter.value = f,
-                      );
-                    }).toList(),
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: Row(children: [
+                    Expanded(
+                      child: _AssignmentSummaryCard(
+                        count: store.assignments.length,
+                        label: 'Total',
+                        icon: Icons.calendar_month_rounded,
+                        accent: kAccent,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _AssignmentSummaryCard(
+                        count: assignmentCount,
+                        label: 'Assignments',
+                        icon: Icons.description_outlined,
+                        accent: kAssign,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _AssignmentSummaryCard(
+                        count: examCount,
+                        label: 'Exams',
+                        icon: Icons.school_outlined,
+                        accent: kExam,
+                      ),
+                    ),
+                  ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: _AssignmentSegmentedControl(
+                    selected: filter,
+                    onSelected: (value) => assignmentsFilter.value = value,
+                    reduceMotion: reduceMotion,
                   ),
                 ),
                 AnimatedSize(
@@ -4891,39 +5294,19 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                       ),
                     ),
                     child: Column(
-                      key: ValueKey('assignment_sections_$filter'),
+                      key: ValueKey('assignment_cards_$filter'),
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if ((filter == 'All' || filter == 'Assignment') &&
-                            upcomingAssignments.isNotEmpty)
-                          _AssignmentSection(
-                            key: const ValueKey('upcoming_assignments'),
-                            title: 'Upcoming Assignments',
-                            icon: Icons.edit_note_rounded,
-                            items: upcomingAssignments,
-                            swipe: store.swipeActions,
-                          ),
-                        if ((filter == 'All' || filter == 'Exam') &&
-                            upcomingExams.isNotEmpty)
-                          _AssignmentSection(
-                            key: const ValueKey('upcoming_exams'),
-                            title: 'Upcoming Exams',
-                            icon: Icons.school_rounded,
-                            items: upcomingExams,
-                            swipe: store.swipeActions,
-                          ),
-                        if (completed.isNotEmpty)
-                          _AssignmentSection(
-                            key: const ValueKey('completed_tasks'),
-                            title: filter == 'All'
-                                ? 'Completed'
-                                : filter == 'Exam'
-                                    ? 'Completed Exams'
-                                    : 'Completed Assignments',
-                            icon: Icons.check_circle_outline_rounded,
-                            items: completed,
-                            swipe: store.swipeActions,
-                            completed: true,
+                        for (var index = 0; index < all.length; index++)
+                          Reveal(
+                            id: 'assignment-task-${all[index].id}',
+                            index: index,
+                            child: _AssignmentTaskCard(
+                              key: ValueKey('task_${all[index].id}'),
+                              assignment: all[index],
+                              swipe: store.swipeActions,
+                              completed: all[index].done,
+                            ),
                           ),
                         if (all.isEmpty)
                           const Padding(
@@ -5941,8 +6324,152 @@ class Heatmap extends StatelessWidget {
   }
 }
 
+class _AttendanceMarkedCard extends StatelessWidget {
+  final DateTime date;
+  final String status;
+  const _AttendanceMarkedCard({
+    super.key,
+    required this.date,
+    required this.status,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final present = status == 'present';
+    final absent = status == 'self';
+    final label = present ? 'Present' : (absent ? 'Absent' : 'Holiday');
+    final color = present ? kPresent : (absent ? kSelfLeave : kHoliday);
+    final icon = present
+        ? Icons.event_available_rounded
+        : (absent ? Icons.event_busy_rounded : Icons.event_note_rounded);
+    final statusIcon = present
+        ? Icons.check_rounded
+        : (absent ? Icons.close_rounded : Icons.beach_access_rounded);
+    final on = onSurf(context);
+
+    return Row(
+      key: const ValueKey('attendance_marked_card'),
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: color.withValues(alpha: 0.22)),
+          ),
+          child: Icon(icon, color: color, size: 22),
+        ),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Today · ${DateFormat('d MMM yyyy').format(date)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: on.withValues(alpha: 0.66))),
+            const SizedBox(height: 3),
+            Text('$label recorded',
+                style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: color)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: color.withValues(alpha: 0.48)),
+            boxShadow: [
+              BoxShadow(color: color.withValues(alpha: 0.1), blurRadius: 8)
+            ],
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(statusIcon, size: 13, color: color),
+            const SizedBox(width: 4),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: color)),
+          ]),
+        ),
+      ],
+    );
+  }
+}
+
+class _AttendanceMetricTile extends StatelessWidget {
+  final String value;
+  final String label;
+  final IconData icon;
+  final Color color;
+
+  const _AttendanceMetricTile({
+    required this.value,
+    required this.label,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final on = onSurf(context);
+    return Container(
+      key: ValueKey('attendance_metric_$label'),
+      constraints: const BoxConstraints(minHeight: 58),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+      decoration: BoxDecoration(
+        color: on.withValues(alpha: isDark(context) ? 0.055 : 0.06),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: on.withValues(alpha: 0.075)),
+      ),
+      child: Row(children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Icon(icon, size: 16, color: color),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(value,
+                  style: TextStyle(
+                      fontSize: 17,
+                      height: 1,
+                      fontWeight: FontWeight.w800,
+                      color: color)),
+              const SizedBox(height: 3),
+              Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: on.withValues(alpha: 0.72))),
+            ],
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
 class AttendanceGradientButton extends StatefulWidget {
   final String label;
+  final IconData icon;
   final List<Color> colors;
   final Color glow;
   final VoidCallback onPressed;
@@ -5950,6 +6477,7 @@ class AttendanceGradientButton extends StatefulWidget {
   const AttendanceGradientButton({
     super.key,
     required this.label,
+    required this.icon,
     required this.colors,
     required this.glow,
     required this.onPressed,
@@ -5982,14 +6510,14 @@ class _AttendanceGradientButtonState extends State<AttendanceGradientButton> {
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(vertical: 14),
+          padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: widget.colors,
             ),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             boxShadow: [
               BoxShadow(
                 color: widget.glow.withOpacity(_pressed ? 0.10 : 0.16),
@@ -5999,15 +6527,20 @@ class _AttendanceGradientButtonState extends State<AttendanceGradientButton> {
             ],
           ),
           alignment: Alignment.center,
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: widget.label == 'Yes'
-                  ? const Color(0xFF06281F)
-                  : const Color(0xFF3B1020),
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(widget.icon, size: 17, color: Colors.white),
+              const SizedBox(width: 6),
+              Text(
+                widget.label,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -6025,7 +6558,7 @@ class _AttendancePageState extends State<AttendancePage> {
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   DateTime selected = dateOnly(DateTime.now());
 
-  bool overall = false;
+  bool overall = true;
 
   void goMonth(int delta) {
     final m = DateTime(month.year, month.month + delta);
@@ -6081,76 +6614,84 @@ class _AttendancePageState extends State<AttendancePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
               child: Glass(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 250),
+                onTap:
+                    todayV == null ? null : () => showAttendanceSheet(c, today),
+                child: AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeInOutCubic,
+                  alignment: Alignment.topCenter,
                   child: todayV == null
-                      ? Column(
+                      ? Row(
                           key: const ValueKey('ask'),
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text('Are you going to college today?',
-                                style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    color: on)),
-                            const SizedBox(height: 14),
-                            Row(children: [
-                              Expanded(
-                                child: AttendanceGradientButton(
-                                  label: 'Yes',
-                                  colors: const [
-                                    Color(0xFF62BFA4),
-                                    Color(0xFF73C9BD)
-                                  ],
-                                  glow: const Color(0xFF62BFA4),
-                                  onPressed: () =>
-                                      store.setAttendance(today, 'present'),
-                                ),
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: kAccent.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                    color: kAccent.withValues(alpha: 0.2)),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: AttendanceGradientButton(
-                                  label: 'No',
-                                  colors: const [
-                                    Color(0xFFD88494),
-                                    Color(0xFFE39A9C)
-                                  ],
-                                  glow: const Color(0xFFD88494),
-                                  onPressed: () => showNoReasonSheet(c, today),
-                                ),
-                              ),
-                            ]),
-                          ],
-                        )
-                      : Row(key: const ValueKey('done'), children: [
-                          Container(
-                            width: 46,
-                            height: 46,
-                            decoration: BoxDecoration(
-                              color: attColor(todayV).withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(15),
+                              child: const Icon(Icons.calendar_month_rounded,
+                                  color: kAccent, size: 22),
                             ),
-                            child:
-                                Icon(attIcon(todayV), color: attColor(todayV)),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
+                            const SizedBox(width: 10),
+                            Container(
+                                width: 1,
+                                height: 64,
+                                color: on.withValues(alpha: 0.16)),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                      'Today · ${DateFormat('EEE, d MMM').format(today)}',
+                                  Text('Are you going to college today?',
                                       style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: on.withOpacity(0.6))),
-                                  Text(attLabel(todayV),
-                                      style: TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.w800,
+                                          fontSize: 15.5,
+                                          height: 1.15,
+                                          fontWeight: FontWeight.w700,
                                           color: on)),
-                                ]),
-                          ),
-                        ]),
+                                  const SizedBox(height: 10),
+                                  Row(children: [
+                                    Expanded(
+                                      child: AttendanceGradientButton(
+                                        label: 'Yes',
+                                        icon: Icons.check_rounded,
+                                        colors: const [
+                                          Color(0xFF18D987),
+                                          Color(0xFF07966A),
+                                        ],
+                                        glow: const Color(0xFF17CF83),
+                                        onPressed: () => store.setAttendance(
+                                            today, 'present'),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: AttendanceGradientButton(
+                                        label: 'No',
+                                        icon: Icons.close_rounded,
+                                        colors: const [
+                                          Color(0xFFF23B83),
+                                          Color(0xFFD32168),
+                                        ],
+                                        glow: const Color(0xFFEE3A89),
+                                        onPressed: () =>
+                                            showNoReasonSheet(c, today),
+                                      ),
+                                    ),
+                                  ]),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : _AttendanceMarkedCard(
+                          key: const ValueKey('done'),
+                          date: today,
+                          status: todayV,
+                        ),
                 ),
               ),
             ),
@@ -6158,16 +6699,18 @@ class _AttendancePageState extends State<AttendancePage> {
               'Analytics',
               trailing: Wrap(spacing: 8, children: [
                 ChoiceChip(
-                  label: Text(DateFormat('MMMM').format(month)),
-                  selected: !overall,
-                  selectedColor: kAccent.withOpacity(0.35),
-                  onSelected: (_) => setState(() => overall = false),
-                ),
-                ChoiceChip(
+                  key: const ValueKey('attendance_period_overall'),
                   label: const Text('Overall'),
                   selected: overall,
                   selectedColor: kAccent.withOpacity(0.35),
                   onSelected: (_) => setState(() => overall = true),
+                ),
+                ChoiceChip(
+                  key: const ValueKey('attendance_period_month'),
+                  label: Text(DateFormat('MMMM').format(month)),
+                  selected: !overall,
+                  selectedColor: kAccent.withOpacity(0.35),
+                  onSelected: (_) => setState(() => overall = false),
                 ),
               ]),
             ),
@@ -6177,8 +6720,8 @@ class _AttendancePageState extends State<AttendancePage> {
                 child: Column(children: [
                   Row(children: [
                     SizedBox(
-                      width: 96,
-                      height: 96,
+                      width: 102,
+                      height: 102,
                       child: Stack(alignment: Alignment.center, children: [
                         Builder(builder: (ctx) {
                           final gradient = attendanceGradient(p);
@@ -6197,15 +6740,27 @@ class _AttendancePageState extends State<AttendancePage> {
                                     begin: 0, end: (p ?? 0) / 100),
                                 duration: const Duration(milliseconds: 800),
                                 curve: Curves.easeOutCubic,
-                                builder: (ctx, v, _) => CustomPaint(
-                                  size: const Size.square(96),
-                                  painter: RingPainter(
-                                    v,
-                                    c1 ?? gradient.$1,
-                                    c2 ?? gradient.$2,
-                                    on.withOpacity(0.1),
-                                    stroke: 9,
-                                    inset: 8,
+                                builder: (ctx, v, _) => Container(
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: (c2 ?? gradient.$2)
+                                            .withValues(alpha: 0.12),
+                                        blurRadius: 12,
+                                      ),
+                                    ],
+                                  ),
+                                  child: CustomPaint(
+                                    size: const Size.square(102),
+                                    painter: RingPainter(
+                                      v,
+                                      c1 ?? gradient.$1,
+                                      c2 ?? gradient.$2,
+                                      on.withOpacity(0.1),
+                                      stroke: 10,
+                                      inset: 8,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -6214,7 +6769,7 @@ class _AttendancePageState extends State<AttendancePage> {
                         }),
                         Text(p == null ? '–' : '${p.round()}%',
                             style: TextStyle(
-                                fontSize: 22,
+                                fontSize: 23,
                                 fontWeight: FontWeight.w800,
                                 color: on)),
                       ]),
@@ -6250,28 +6805,52 @@ class _AttendancePageState extends State<AttendancePage> {
                   const SizedBox(height: 16),
                   Row(children: [
                     Expanded(
-                        child: MiniStat(
-                            '${shown.working}', 'Working days', kAssign)),
+                        child: _AttendanceMetricTile(
+                            value: '${shown.working}',
+                            label: 'Working days',
+                            icon: Icons.calendar_month_rounded,
+                            color: kAssign)),
                     const SizedBox(width: 10),
                     Expanded(
-                        child:
-                            MiniStat('${shown.present}', 'Present', kPresent)),
+                        child: _AttendanceMetricTile(
+                            value: '${shown.present}',
+                            label: 'Present',
+                            icon: Icons.check_rounded,
+                            color: kPresent)),
                   ]),
                   const SizedBox(height: 10),
                   Row(children: [
                     Expanded(
-                        child:
-                            MiniStat('${shown.absent}', 'Absent', kSelfLeave)),
+                        child: _AttendanceMetricTile(
+                            value: '${shown.absent}',
+                            label: 'Absent',
+                            icon: Icons.close_rounded,
+                            color: kSelfLeave)),
                     const SizedBox(width: 10),
                     Expanded(
-                        child: MiniStat(
-                            '${shown.holidays}', 'Holidays', kHoliday)),
+                        child: _AttendanceMetricTile(
+                            value: '${shown.holidays}',
+                            label: 'Holidays',
+                            icon: Icons.beach_access_rounded,
+                            color: kHoliday)),
                   ]),
                   const SizedBox(height: 12),
-                  Text(
-                    'Present days divided by working days. Holidays and unrecorded days are left out.',
-                    style:
-                        TextStyle(fontSize: 11.5, color: on.withOpacity(0.55)),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline_rounded,
+                          size: 15, color: on.withValues(alpha: 0.55)),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          'Present days divided by working days. Holidays and unrecorded days are left out.',
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              height: 1.3,
+                              color: on.withValues(alpha: 0.62)),
+                        ),
+                      ),
+                    ],
                   ),
                 ]),
               ),
@@ -7681,90 +8260,83 @@ BoxDecoration squareDeco(HDay st, Color on) {
   }
 }
 
-class HabitsTodayCard extends StatelessWidget {
-  final int examCount;
-  final int assignmentCount;
-  final VoidCallback onExamsTap;
-  final VoidCallback onAssignmentsTap;
+class _DashboardCountCard extends StatelessWidget {
+  final int count;
+  final String label;
+  final IconData icon;
+  final Color accent;
+  final VoidCallback onTap;
 
-  const HabitsTodayCard({
-    super.key,
-    required this.examCount,
-    required this.assignmentCount,
-    required this.onExamsTap,
-    required this.onAssignmentsTap,
+  const _DashboardCountCard({
+    required this.count,
+    required this.label,
+    required this.icon,
+    required this.accent,
+    required this.onTap,
   });
 
-  Widget _countTile({
-    required BuildContext context,
-    required String count,
-    required String label,
-    required IconData icon,
-    required Color accent,
-    required VoidCallback onTap,
-  }) {
+  @override
+  Widget build(BuildContext context) {
     final on = onSurf(context);
-    final radius = BorderRadius.circular(16);
+    final radius = BorderRadius.circular(18);
     return Material(
-      color: accent.withValues(alpha: isDark(context) ? 0.13 : 0.1),
+      color: accent.withValues(alpha: isDark(context) ? 0.12 : 0.1),
       borderRadius: radius,
       child: InkWell(
         onTap: onTap,
         borderRadius: radius,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 70),
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+          constraints: const BoxConstraints(minHeight: 74),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
           decoration: BoxDecoration(
             borderRadius: radius,
-            border: Border.all(color: accent.withValues(alpha: 0.22)),
+            border: Border.all(color: accent.withValues(alpha: 0.24)),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.17),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(icon, color: accent, size: 19),
+          child: Row(children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.17),
+                borderRadius: BorderRadius.circular(13),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      count,
+              child: Icon(icon, color: accent, size: 20),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('$count',
                       style: TextStyle(
-                        color: accent,
-                        fontSize: 22,
-                        height: 1,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      label,
+                          color: accent,
+                          fontSize: 23,
+                          height: 1,
+                          fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  Text(label,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: on.withValues(alpha: 0.76),
-                        fontSize: 10.5,
-                        height: 1.1,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
+                          color: on.withValues(alpha: 0.76),
+                          fontSize: 10.5,
+                          height: 1.1,
+                          fontWeight: FontWeight.w600)),
+                ],
               ),
-            ],
-          ),
+            ),
+            Icon(Icons.chevron_right_rounded,
+                color: on.withValues(alpha: 0.48), size: 19),
+          ]),
         ),
       ),
     );
   }
+}
+
+class HabitsTodayCard extends StatelessWidget {
+  const HabitsTodayCard({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -7785,28 +8357,53 @@ class HabitsTodayCard extends StatelessWidget {
         final total = active.length;
         final done = active.where((h) => h.days.contains(key)).length;
         final pct = total == 0 ? 0 : (done * 100 / total).round();
+        final allDone = total > 0 && done == total;
         final statusMessage = total == 0
             ? store.habits.isEmpty
                 ? 'Add a habit to get started.'
                 : 'No habits scheduled today.'
-            : done == total
+            : allDone
                 ? 'All habits completed!'
                 : null;
         final reduceMotion = MediaQuery.disableAnimationsOf(c);
         return Glass(
-          padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
+          radius: 24,
           onTap: () => openScreen(c, const HabitTrackerPage()),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Today\'s Habits Progress',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: on,
+              Row(children: [
+                Expanded(
+                  child: Text(
+                    'Today\'s Habits Progress',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: on,
+                    ),
+                  ),
                 ),
-              ),
+                if (allDone)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: kHabit.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: kHabit.withValues(alpha: 0.2)),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.check_rounded, color: kHabit, size: 14),
+                      const SizedBox(width: 4),
+                      Text('All done',
+                          style: TextStyle(
+                              color: kHabit,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700)),
+                    ]),
+                  ),
+              ]),
               const SizedBox(height: 2),
               Text(
                 'Build consistency, one habit at a time.',
@@ -7819,7 +8416,7 @@ class HabitsTodayCard extends StatelessWidget {
               LayoutBuilder(
                 builder: (context, constraints) {
                   return SizedBox(
-                    height: 33,
+                    height: 29,
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(18),
                       child: Stack(
@@ -7839,7 +8436,7 @@ class HabitsTodayCard extends StatelessWidget {
                             curve: Curves.easeOutCubic,
                             builder: (context, progress, _) => Container(
                               width: constraints.maxWidth * progress,
-                              height: 33,
+                              height: 29,
                               decoration: BoxDecoration(
                                 gradient: const LinearGradient(
                                   colors: [
@@ -7868,7 +8465,7 @@ class HabitsTodayCard extends StatelessWidget {
                                 child: Text('$pct%',
                                     style: TextStyle(
                                       color: Colors.white,
-                                      fontSize: 14,
+                                      fontSize: 13,
                                       fontWeight: FontWeight.w800,
                                       shadows: const [
                                         Shadow(
@@ -7924,34 +8521,6 @@ class HabitsTodayCard extends StatelessWidget {
                   ),
                 ),
               ],
-              const SizedBox(height: 12),
-              Divider(height: 1, color: on.withValues(alpha: 0.16)),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _countTile(
-                      context: context,
-                      count: '$examCount',
-                      label: 'Upcoming Exams',
-                      icon: Icons.event_note_rounded,
-                      accent: kExam,
-                      onTap: onExamsTap,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _countTile(
-                      context: context,
-                      count: '$assignmentCount',
-                      label: 'Assignments Due',
-                      icon: Icons.assignment_rounded,
-                      accent: kAssign,
-                      onTap: onAssignmentsTap,
-                    ),
-                  ),
-                ],
-              ),
             ],
           ),
         );
@@ -7959,6 +8528,7 @@ class HabitsTodayCard extends StatelessWidget {
     );
   }
 }
+
 class HabitReorderList extends StatelessWidget {
   const HabitReorderList({super.key});
   @override

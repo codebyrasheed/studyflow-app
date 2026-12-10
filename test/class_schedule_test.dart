@@ -298,6 +298,41 @@ void main() {
     expect(find.text('No classes scheduled for today.'), findsOneWidget);
   });
 
+  testWidgets('Dashboard lays out without overflow across sizes and themes',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await app.store.load();
+    app.store.assignments.clear();
+    app.store.habits.clear();
+    app.store.classSchedules.clear();
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    for (final size in [
+      const Size(320, 780),
+      const Size(390, 844),
+      const Size(600, 900)
+    ]) {
+      tester.view.physicalSize = size;
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        await tester.pumpWidget(MaterialApp(
+          theme: ThemeData.light(),
+          darkTheme: ThemeData.dark(),
+          themeMode: mode,
+          home: const Scaffold(body: app.DashboardPage()),
+        ));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(find.text('Dashboard'), findsOneWidget);
+        expect(find.text('Today\'s Habits Progress'), findsOneWidget);
+        expect(find.text('Upcoming Exams'), findsOneWidget);
+        expect(find.text('Assignments Due'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    }
+  });
+
   testWidgets('main headers keep heading and actions aligned at 320px',
       (tester) async {
     tester.view.physicalSize = const Size(320, 800);

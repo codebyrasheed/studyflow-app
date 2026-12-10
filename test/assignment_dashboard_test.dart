@@ -231,7 +231,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Assignments opens on Assignment filter with separated groups',
+  testWidgets('Assignments filters one continuous card list and shows counts',
       (tester) async {
     tester.view.physicalSize = const Size(320, 800);
     tester.view.devicePixelRatio = 1;
@@ -243,6 +243,10 @@ void main() {
       ..clear()
       ..add(task(id: 'assignment'))
       ..add(task(id: 'exam', title: 'Final Exam', type: 'Exam'))
+      ..add(task(
+          id: 'pending',
+          title: 'Late Assignment',
+          date: DateTime.now().subtract(const Duration(days: 1))))
       ..add(task(id: 'completed', title: 'Finished', done: true))
       ..add(task(
           id: 'completed_exam',
@@ -256,39 +260,53 @@ void main() {
         theme: app.buildTheme(Brightness.dark),
         home: const Scaffold(body: app.AssignmentsPage())));
     await tester.pumpAndSettle();
-    expect(find.text('Upcoming Assignments'), findsOneWidget);
-    expect(find.text('Completed Assignments'), findsOneWidget);
-    expect(find.text('Machine Learning'), findsNWidgets(2));
+    expect(find.text('Upcoming Assignments'), findsNothing);
+    expect(find.text('Completed Assignments'), findsNothing);
+    expect(find.text('Completed'), findsOneWidget);
+    expect(find.text('Upcoming'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
+    expect(find.text('05'), findsOneWidget);
+    expect(find.text('03'), findsOneWidget);
+    expect(find.text('02'), findsOneWidget);
+    expect(find.text('Machine Learning'), findsNWidgets(3));
     expect(find.text('Unit 3 Assignment'), findsNothing);
     expect(find.text('Final Exam'), findsNothing);
     final taskCard = tester.widget<app.Glass>(
         find.byKey(const ValueKey('assignment_card_assignment')));
     expect(taskCard.animatePress, isFalse);
     expect(taskCard.onTap, isNotNull);
-    await tester.tap(find.text('Exams'));
+    await tester.tap(find.byKey(const ValueKey('assignment_filter_Exam')));
     await tester.pumpAndSettle();
-    expect(find.text('Completed Exams'), findsOneWidget);
+    expect(find.text('Completed Exams'), findsNothing);
     expect(find.text('Completed Exam Subject'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Assignments'));
+    await tester
+        .tap(find.byKey(const ValueKey('assignment_filter_Assignment')));
     await tester.pumpAndSettle();
     expect(find.text('Completed Exams'), findsNothing);
     expect(find.text('Completed Exam Subject'), findsNothing);
     expect(tester.takeException(), isNull);
 
-    await tester.tap(find.text('All'));
+    await tester.tap(find.byKey(const ValueKey('assignment_filter_All')));
     await tester.pumpAndSettle();
-    expect(find.text('Upcoming Exams'), findsOneWidget);
-    expect(find.text('Completed'), findsOneWidget);
+    expect(find.text('Upcoming Exams'), findsNothing);
+    expect(find.text('Completed'), findsNWidgets(2));
     expect(find.text('Final Exam'), findsNothing);
 
-    await tester.tap(find.byTooltip('Mark complete').first);
+    final markAssignmentComplete = find.descendant(
+      of: find.byKey(const ValueKey('assignment_card_assignment')),
+      matching: find.byTooltip('Mark complete'),
+    );
+    await tester.tap(markAssignmentComplete);
     await tester.pumpAndSettle();
     expect(
         app.store.assignments
             .firstWhere((item) => item.id == 'assignment')
             .done,
         isTrue);
-    final reset = find.byTooltip('Reset completion').first;
+    final reset = find.descendant(
+      of: find.byKey(const ValueKey('assignment_card_assignment')),
+      matching: find.byTooltip('Reset completion'),
+    );
     await tester.ensureVisible(reset);
     await tester.tap(reset);
     await tester.pumpAndSettle();
@@ -307,7 +325,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('empty completed groups are hidden', (tester) async {
+  testWidgets('single task appears without a completed parent section',
+      (tester) async {
     SharedPreferences.setMockInitialValues({});
     await app.store.load();
     app.store.assignments
@@ -317,9 +336,39 @@ void main() {
     await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: app.AssignmentsPage())));
     await tester.pumpAndSettle();
-    expect(find.text('Upcoming Assignments'), findsOneWidget);
+    expect(find.text('Machine Learning'), findsOneWidget);
+    expect(find.text('Upcoming Assignments'), findsNothing);
     expect(find.text('Completed Assignments'), findsNothing);
     expect(find.text('Completed'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('long subject and faculty names wrap without truncation',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    await app.store.load();
+    const subject = 'Advanced Computational Mathematics and Applied Statistics';
+    const faculty =
+        'Professor Rashidul Haque Department of Quantitative Research';
+    app.store.assignments
+      ..clear()
+      ..add(task(
+        id: 'long_names',
+        subject: subject,
+        faculty: faculty,
+      ));
+    app.assignmentsFilter.value = 'Assignment';
+
+    await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: app.AssignmentsPage())));
+    await tester.pumpAndSettle();
+
+    expect(find.text(subject), findsOneWidget);
+    expect(find.text('·  $faculty'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
