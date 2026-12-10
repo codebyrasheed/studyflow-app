@@ -6579,10 +6579,12 @@ class Heatmap extends StatelessWidget {
 class _AttendanceMarkedCard extends StatelessWidget {
   final DateTime date;
   final String status;
+  final VoidCallback onEdit;
   const _AttendanceMarkedCard({
     super.key,
     required this.date,
     required this.status,
+    required this.onEdit,
   });
 
   @override
@@ -6631,25 +6633,34 @@ class _AttendanceMarkedCard extends StatelessWidget {
           ]),
         ),
         const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: color.withValues(alpha: 0.48)),
-            boxShadow: [
-              BoxShadow(color: color.withValues(alpha: 0.1), blurRadius: 8)
-            ],
+        Semantics(
+          button: true,
+          label: 'Change attendance status',
+          child: GestureDetector(
+            key: const ValueKey('attendance_status_indicator'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onEdit,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: color.withValues(alpha: 0.48)),
+                boxShadow: [
+                  BoxShadow(color: color.withValues(alpha: 0.1), blurRadius: 8)
+                ],
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(statusIcon, size: 13, color: color),
+                const SizedBox(width: 4),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: color)),
+              ]),
+            ),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(statusIcon, size: 13, color: color),
-            const SizedBox(width: 4),
-            Text(label,
-                style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: color)),
-          ]),
         ),
       ],
     );
@@ -6818,6 +6829,12 @@ class _AttendancePageState extends State<AttendancePage> {
   DateTime selected = dateOnly(DateTime.now());
 
   bool overall = true;
+  bool _editingTodayAttendance = false;
+
+  void _recordTodayAttendance(DateTime date, String status) {
+    store.setAttendance(date, status);
+    setState(() => _editingTodayAttendance = false);
+  }
 
   void goMonth(int delta) {
     final m = DateTime(month.year, month.month + delta);
@@ -6877,78 +6894,80 @@ class _AttendancePageState extends State<AttendancePage> {
                   duration: const Duration(milliseconds: 220),
                   curve: Curves.easeInOutCubic,
                   alignment: Alignment.topCenter,
-                  child: Column(
-                    key: const ValueKey('attendance_choices'),
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        todayV == null
-                            ? 'Are you going to college today?'
-                            : 'Today\'s attendance',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 15.5,
-                            height: 1.15,
-                            fontWeight: FontWeight.w700,
-                            color: on),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(children: [
-                        Expanded(
-                          child: AttendanceGradientButton(
-                            key: const ValueKey('attendance_choice_present'),
-                            label: 'Present',
-                            icon: Icons.check_rounded,
-                            colors: const [
-                              Color(0xFF0B8F65),
-                              Color(0xFF087F5B),
-                            ],
-                            glow: const Color(0xFF0B8F65),
-                            onPressed: () =>
-                                store.setAttendance(today, 'present'),
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: AttendanceGradientButton(
-                            key: const ValueKey('attendance_choice_absent'),
-                            label: 'Absent',
-                            icon: Icons.close_rounded,
-                            colors: const [
-                              Color(0xFFC62F4B),
-                              Color(0xFFB4233F),
-                            ],
-                            glow: const Color(0xFFC62F4B),
-                            onPressed: () => store.setAttendance(today, 'self'),
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: AttendanceGradientButton(
-                            key: const ValueKey('attendance_choice_holiday'),
-                            label: 'Holiday',
-                            icon: Icons.celebration_rounded,
-                            colors: const [
-                              Color(0xFFF5B942),
-                              Color(0xFFEAB308),
-                            ],
-                            glow: const Color(0xFFF5B942),
-                            foregroundColor: const Color(0xFF3B2A08),
-                            onPressed: () =>
-                                store.setAttendance(today, 'holiday'),
-                          ),
-                        ),
-                      ]),
-                      if (todayV != null) ...[
-                        const SizedBox(height: 12),
-                        _AttendanceMarkedCard(
+                  child: todayV == null || _editingTodayAttendance
+                      ? Column(
+                          key: const ValueKey('attendance_choices'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Are you going to college today?',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  fontSize: 15.5,
+                                  height: 1.15,
+                                  fontWeight: FontWeight.w700,
+                                  color: on),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(children: [
+                              Expanded(
+                                child: AttendanceGradientButton(
+                                  key: const ValueKey(
+                                      'attendance_choice_present'),
+                                  label: 'Present',
+                                  icon: Icons.check_rounded,
+                                  colors: const [
+                                    Color(0xFF0B8F65),
+                                    Color(0xFF087F5B),
+                                  ],
+                                  glow: const Color(0xFF0B8F65),
+                                  onPressed: () =>
+                                      _recordTodayAttendance(today, 'present'),
+                                ),
+                              ),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: AttendanceGradientButton(
+                                  key: const ValueKey(
+                                      'attendance_choice_absent'),
+                                  label: 'Absent',
+                                  icon: Icons.close_rounded,
+                                  colors: const [
+                                    Color(0xFFC62F4B),
+                                    Color(0xFFB4233F),
+                                  ],
+                                  glow: const Color(0xFFC62F4B),
+                                  onPressed: () =>
+                                      _recordTodayAttendance(today, 'self'),
+                                ),
+                              ),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: AttendanceGradientButton(
+                                  key: const ValueKey(
+                                      'attendance_choice_holiday'),
+                                  label: 'Holiday',
+                                  icon: Icons.celebration_rounded,
+                                  colors: const [
+                                    Color(0xFFF5B942),
+                                    Color(0xFFEAB308),
+                                  ],
+                                  glow: const Color(0xFFF5B942),
+                                  foregroundColor: const Color(0xFF3B2A08),
+                                  onPressed: () =>
+                                      _recordTodayAttendance(today, 'holiday'),
+                                ),
+                              ),
+                            ]),
+                          ],
+                        )
+                      : _AttendanceMarkedCard(
                           key: const ValueKey('done'),
                           date: today,
                           status: todayV,
+                          onEdit: () =>
+                              setState(() => _editingTodayAttendance = true),
                         ),
-                      ],
-                    ],
-                  ),
                 ),
               ),
             ),

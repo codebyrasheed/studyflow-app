@@ -12,7 +12,7 @@ void main() {
     app.store.attendance.clear();
   });
 
-  testWidgets('Present records today and the three choices stay visible',
+  testWidgets('Present replaces choices and status indicator reopens editing',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: app.buildTheme(Brightness.dark),
@@ -32,16 +32,40 @@ void main() {
 
     final today = app.dayKey(DateTime.now());
     expect(app.store.attendance, {today: 'present'});
-    expect(find.text('Today\'s attendance'), findsOneWidget);
-    expect(find.byKey(const ValueKey('attendance_choice_present')),
-        findsOneWidget);
+    expect(find.text('Are you going to college today?'), findsNothing);
+    expect(find.byKey(const ValueKey('attendance_choices')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('attendance_choice_present')), findsNothing);
     expect(
         find.byKey(const ValueKey('attendance_marked_card')), findsOneWidget);
     expect(
         find.descendant(
             of: find.byKey(const ValueKey('attendance_marked_card')),
-            matching: find.text('Present')),
+            matching: find.text('Present recorded')),
         findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('attendance_status_indicator')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attendance_choices')), findsOneWidget);
+    expect(find.byKey(const ValueKey('attendance_marked_card')), findsNothing);
+    expect(app.store.attendance[today], 'present');
+    await tester.tap(find.byKey(const ValueKey('attendance_choice_absent')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(app.store.attendance[today], 'self');
+    expect(find.byKey(const ValueKey('attendance_choices')), findsNothing);
+    expect(find.text('Absent recorded'), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('attendance_choice_holiday')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('attendance_status_indicator')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attendance_choices')), findsOneWidget);
+    expect(find.byKey(const ValueKey('attendance_marked_card')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('attendance_choice_holiday')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(app.store.attendance[today], 'holiday');
+    expect(find.text('Holiday recorded'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -59,7 +83,10 @@ void main() {
 
     final today = app.dayKey(DateTime.now());
     expect(app.store.attendance, {today: 'self'});
-    expect(find.text('Today\'s attendance'), findsOneWidget);
+    expect(find.text('Are you going to college today?'), findsNothing);
+    expect(find.byKey(const ValueKey('attendance_choices')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('attendance_choice_present')), findsNothing);
     expect(
         find.byKey(const ValueKey('attendance_marked_card')), findsOneWidget);
     expect(
@@ -87,6 +114,10 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(app.store.attendance[app.dayKey(today)], 'holiday');
+    expect(find.byKey(const ValueKey('attendance_choices')), findsNothing);
+    expect(find.text('Holiday recorded'), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('attendance_choice_present')), findsNothing);
     expect(app.store.attendance[app.dayKey(yesterday)], 'present');
     expect(app.attStats().holidays, 1);
     expect(app.attStats().absent, 0);
@@ -95,6 +126,17 @@ void main() {
     await app.store.load();
     expect(app.store.attendance[app.dayKey(today)], 'holiday');
     expect(app.store.attendance[app.dayKey(yesterday)], 'present');
+    await tester.tap(find.byKey(const ValueKey('attendance_status_indicator')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attendance_choices')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('attendance_choice_present')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(app.store.attendance[app.dayKey(today)], 'present');
+    expect(app.store.attendance[app.dayKey(yesterday)], 'present');
+    expect(app.attStats().holidays, 0);
+    expect(find.text('Present recorded'), findsOneWidget);
+    expect(find.byKey(const ValueKey('attendance_choices')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
