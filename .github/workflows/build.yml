@@ -35,6 +35,39 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="StudyFlow"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/version "2.4.0" apply false/version "2.3.20" apply false/' android/settings.gradle.kts
 
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          import re
+
+          settings = Path("android/settings.gradle.kts")
+          content = settings.read_text(encoding="utf-8")
+          mirror = '        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+
+          if mirror not in content:
+              pattern = r'(pluginManagement\s*\{[\s\S]*?repositories\s*\{\s*\n\s*google\(\)\s*\n)(\s*)mavenCentral\(\)'
+              updated, count = re.subn(
+                  pattern,
+                  lambda match: match.group(1) + mirror + "\n" + match.group(2) + "mavenCentral()",
+                  content,
+                  count=1,
+              )
+              if count != 1:
+                  raise SystemExit("Could not safely locate pluginManagement.repositories in generated settings.gradle.kts")
+              settings.write_text(updated, encoding="utf-8")
+          print("Configured Google-hosted Maven Central mirror for Gradle plugin resolution.")
+          PYEOF
+
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Repair and verify required Android NDK
         shell: bash
         env:
