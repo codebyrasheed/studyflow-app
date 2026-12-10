@@ -265,9 +265,9 @@ void main() {
     expect(find.text('Completed'), findsOneWidget);
     expect(find.text('Upcoming'), findsOneWidget);
     expect(find.text('Pending'), findsOneWidget);
-    expect(find.text('05'), findsOneWidget);
-    expect(find.text('03'), findsOneWidget);
-    expect(find.text('02'), findsOneWidget);
+    expect(find.text('5'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
     expect(find.text('Machine Learning'), findsNWidgets(3));
     expect(find.text('Unit 3 Assignment'), findsNothing);
     expect(find.text('Final Exam'), findsNothing);

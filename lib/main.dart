@@ -1737,14 +1737,6 @@ class _DashboardProfileCard extends StatelessWidget {
                           fontSize: 11.5,
                           height: 1.25)),
                 ],
-                const SizedBox(height: 3),
-                Text('GitHub · github.com/codebyrasheed',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: on.withValues(alpha: 0.62),
-                        fontSize: 10.5,
-                        height: 1.2)),
               ],
             ),
           ),
@@ -4847,13 +4839,18 @@ class _AssignmentSummaryCard extends StatelessWidget {
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           Icon(icon, size: 17, color: accent),
           const SizedBox(width: 5),
-          Text(count.toString().padLeft(2, '0'),
-              style: TextStyle(
-                  fontFamily: 'Montserrat',
-                  fontSize: 17,
-                  height: 1,
-                  fontWeight: FontWeight.w700,
-                  color: on)),
+          SizedBox(
+            width: 36,
+            child: Text(count.toString(),
+                key: ValueKey('assignment_summary_count_$label'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontFamily: 'Montserrat',
+                    fontSize: 17,
+                    height: 1,
+                    fontWeight: FontWeight.w700,
+                    color: on)),
+          ),
         ]),
         const SizedBox(height: 5),
         FittedBox(
@@ -5150,53 +5147,59 @@ class _AssignmentSegmentedControl extends StatelessWidget {
             ),
           ),
         ),
-        Row(
-          children: List.generate(values.length, (i) {
-            final active = i == index;
-            return Expanded(
-              child: Semantics(
-                key: ValueKey('assignment_filter_${values[i]}'),
-                button: true,
-                selected: active,
-                label: labels[i],
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () {
-                      if (!active) selectionHaptic();
-                      onSelected(values[i]);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(icons[i], size: 15, color: Colors.white),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(labels[i],
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                    fontFamily: 'Montserrat',
-                                    fontSize: 11.5,
-                                    height: 1,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.white
-                                        .withValues(alpha: active ? 1 : 0.84),
-                                  )),
-                            ),
+        Positioned.fill(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: List.generate(values.length, (i) {
+              final active = i == index;
+              return Expanded(
+                child: Semantics(
+                  key: ValueKey('assignment_filter_${values[i]}'),
+                  button: true,
+                  selected: active,
+                  label: labels[i],
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () {
+                        if (!active) selectionHaptic();
+                        onSelected(values[i]);
+                      },
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(icons[i], size: 15, color: Colors.white),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(labels[i],
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        fontFamily: 'Montserrat',
+                                        fontSize: 11.5,
+                                        height: 1,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white.withValues(
+                                            alpha: active ? 1 : 0.84),
+                                      )),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            );
-          }),
+              );
+            }),
+          ),
         ),
       ]),
     );
@@ -6621,70 +6624,46 @@ class _AttendancePageState extends State<AttendancePage> {
                   curve: Curves.easeInOutCubic,
                   alignment: Alignment.topCenter,
                   child: todayV == null
-                      ? Row(
+                      ? Column(
                           key: const ValueKey('ask'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: kAccent.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                    color: kAccent.withValues(alpha: 0.2)),
+                            Text('Are you going to college today?',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 15.5,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w700,
+                                    color: on)),
+                            const SizedBox(height: 10),
+                            Row(children: [
+                              Expanded(
+                                child: AttendanceGradientButton(
+                                  label: 'Yes',
+                                  icon: Icons.check_rounded,
+                                  colors: const [
+                                    Color(0xFF18D987),
+                                    Color(0xFF07966A),
+                                  ],
+                                  glow: const Color(0xFF17CF83),
+                                  onPressed: () =>
+                                      store.setAttendance(today, 'present'),
+                                ),
                               ),
-                              child: const Icon(Icons.calendar_month_rounded,
-                                  color: kAccent, size: 22),
-                            ),
-                            const SizedBox(width: 10),
-                            Container(
-                                width: 1,
-                                height: 64,
-                                color: on.withValues(alpha: 0.16)),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Are you going to college today?',
-                                      style: TextStyle(
-                                          fontSize: 15.5,
-                                          height: 1.15,
-                                          fontWeight: FontWeight.w700,
-                                          color: on)),
-                                  const SizedBox(height: 10),
-                                  Row(children: [
-                                    Expanded(
-                                      child: AttendanceGradientButton(
-                                        label: 'Yes',
-                                        icon: Icons.check_rounded,
-                                        colors: const [
-                                          Color(0xFF18D987),
-                                          Color(0xFF07966A),
-                                        ],
-                                        glow: const Color(0xFF17CF83),
-                                        onPressed: () => store.setAttendance(
-                                            today, 'present'),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: AttendanceGradientButton(
-                                        label: 'No',
-                                        icon: Icons.close_rounded,
-                                        colors: const [
-                                          Color(0xFFF23B83),
-                                          Color(0xFFD32168),
-                                        ],
-                                        glow: const Color(0xFFEE3A89),
-                                        onPressed: () =>
-                                            showNoReasonSheet(c, today),
-                                      ),
-                                    ),
-                                  ]),
-                                ],
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: AttendanceGradientButton(
+                                  label: 'No',
+                                  icon: Icons.close_rounded,
+                                  colors: const [
+                                    Color(0xFFF23B83),
+                                    Color(0xFFD32168),
+                                  ],
+                                  glow: const Color(0xFFEE3A89),
+                                  onPressed: () => showNoReasonSheet(c, today),
+                                ),
                               ),
-                            ),
+                            ]),
                           ],
                         )
                       : _AttendanceMarkedCard(
@@ -8357,14 +8336,13 @@ class HabitsTodayCard extends StatelessWidget {
         final total = active.length;
         final done = active.where((h) => h.days.contains(key)).length;
         final pct = total == 0 ? 0 : (done * 100 / total).round();
+        final progressGradient = attendanceGradient(pct.toDouble());
         final allDone = total > 0 && done == total;
         final statusMessage = total == 0
             ? store.habits.isEmpty
                 ? 'Add a habit to get started.'
                 : 'No habits scheduled today.'
-            : allDone
-                ? 'All habits completed!'
-                : null;
+            : null;
         final reduceMotion = MediaQuery.disableAnimationsOf(c);
         return Glass(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
@@ -8437,18 +8415,18 @@ class HabitsTodayCard extends StatelessWidget {
                             builder: (context, progress, _) => Container(
                               width: constraints.maxWidth * progress,
                               height: 29,
+                              key: const ValueKey('habit_progress_fill'),
                               decoration: BoxDecoration(
-                                gradient: const LinearGradient(
+                                gradient: LinearGradient(
                                   colors: [
-                                    Color(0xFF4169E1),
-                                    Color(0xFF7189F5),
-                                    Color(0xFFA5C8FF),
+                                    progressGradient.$1,
+                                    progressGradient.$2,
                                   ],
                                 ),
                                 boxShadow: [
                                   BoxShadow(
-                                      color: Color(0xFF7189F5)
-                                          .withValues(alpha: 0.24),
+                                      color: progressGradient.$1
+                                          .withValues(alpha: 0.2),
                                       blurRadius: 8)
                                 ],
                               ),
@@ -8484,33 +8462,34 @@ class HabitsTodayCard extends StatelessWidget {
                 },
               ),
               const SizedBox(height: 10),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                spacing: 12,
-                runSpacing: 6,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        total > 0 && done == total
-                            ? Icons.check_circle_rounded
-                            : Icons.check_circle_outline_rounded,
-                        color: kAccent,
-                        size: 17,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '$done / $total completed',
-                        style: TextStyle(
-                          color: on.withValues(alpha: 0.76),
-                          fontSize: 12.5,
+              if (total > 0 && !allDone)
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 12,
+                  runSpacing: 6,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          total > 0 && done == total
+                              ? Icons.check_circle_rounded
+                              : Icons.check_circle_outline_rounded,
+                          color: kAccent,
+                          size: 17,
                         ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '$done / $total completed',
+                          style: TextStyle(
+                            color: on.withValues(alpha: 0.76),
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               if (statusMessage != null) ...[
                 const SizedBox(height: 5),
                 Text(
