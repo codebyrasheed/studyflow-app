@@ -184,7 +184,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    final question = find.byKey(const ValueKey('ask'));
+    final question = find.byKey(const ValueKey('attendance_choices'));
     expect(find.text('Are you going to college today?'), findsOneWidget);
     expect(
       find.descendant(
@@ -193,10 +193,27 @@ void main() {
       ),
       findsNothing,
     );
-    final yes = tester.getRect(find.text('Yes'));
-    final no = tester.getRect(find.text('No'));
-    expect(yes.height, closeTo(no.height, 1));
-    expect(yes.center.dy, closeTo(no.center.dy, 1));
+    final present = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey('attendance_choice_present')),
+        matching: find.text('Present'),
+      ),
+    );
+    final absent = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey('attendance_choice_absent')),
+        matching: find.text('Absent'),
+      ),
+    );
+    final holiday = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey('attendance_choice_holiday')),
+        matching: find.text('Holiday'),
+      ),
+    );
+    expect(present.height, closeTo(absent.height, 1));
+    expect(absent.height, closeTo(holiday.height, 1));
+    expect(present.center.dy, closeTo(holiday.center.dy, 1));
     expect(tester.takeException(), isNull);
   });
 

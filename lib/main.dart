@@ -1789,7 +1789,12 @@ class _TodayClassesCardState extends State<TodayClassesCard>
         listenable: store,
         builder: (context, _) {
           final on = onSurf(context);
-          final classes = store.classesFor(_today);
+          final scheduledClasses = store.classesFor(_today);
+          final attendanceStatus = store.attendance[dayKey(_today)];
+          final isAbsent = attendanceStatus == 'self';
+          final isHolidayToday = isHoliday(attendanceStatus);
+          final classes =
+              isAbsent || isHolidayToday ? <ClassSchedule>[] : scheduledClasses;
           final now = DateTime.now();
           final nextClass = classes.where((item) {
             if (!item.hasValidTimeRange) return false;
@@ -1835,20 +1840,34 @@ class _TodayClassesCardState extends State<TodayClassesCard>
                                 color: on.withValues(alpha: 0.58))),
                       ]),
                 ),
-                if (classes.isNotEmpty)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: kAccent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(20),
+                if (scheduledClasses.isNotEmpty || attendanceStatus != null)
+                  Flexible(
+                    fit: FlexFit.loose,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: kAccent.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            '${scheduledClasses.length} ${scheduledClasses.length == 1 ? 'class' : 'classes'}',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: on),
+                          ),
+                        ),
+                        if (attendanceStatus != null) ...[
+                          const SizedBox(width: 6),
+                          _TodayAttendanceIndicator(status: attendanceStatus),
+                        ],
+                      ]),
                     ),
-                    child: Text(
-                        '${classes.length} ${classes.length == 1 ? 'class' : 'classes'}',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: on)),
                   ),
               ]),
               const SizedBox(height: 10),
@@ -1862,12 +1881,32 @@ class _TodayClassesCardState extends State<TodayClassesCard>
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Column(children: [
-                    Icon(Icons.event_available_rounded,
-                        size: 24, color: on.withValues(alpha: 0.5)),
+                    Icon(
+                        isAbsent
+                            ? Icons.event_busy_rounded
+                            : (isHolidayToday
+                                ? Icons.celebration_rounded
+                                : Icons.event_available_rounded),
+                        size: 24,
+                        color: on.withValues(alpha: 0.5)),
                     const SizedBox(height: 5),
-                    Text('No classes scheduled for today.',
+                    Text(
+                        isAbsent || isHolidayToday
+                            ? 'No classes for today'
+                            : 'No classes scheduled for today.',
                         style: TextStyle(
                             fontSize: 12.5, color: on.withValues(alpha: 0.68))),
+                    if (isAbsent || isHolidayToday) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        isAbsent
+                            ? "You're marked Absent for today."
+                            : "It's a Holiday. Enjoy your time!",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 12, color: on.withValues(alpha: 0.6)),
+                      ),
+                    ],
                   ]),
                 )
               else
@@ -1915,6 +1954,45 @@ class _TodayClassesCardState extends State<TodayClassesCard>
           );
         },
       );
+}
+
+class _TodayAttendanceIndicator extends StatelessWidget {
+  final String status;
+  const _TodayAttendanceIndicator({required this.status});
+
+  @override
+  Widget build(BuildContext context) {
+    final present = status == 'present';
+    final absent = status == 'self';
+    final label = present ? 'PRESENT' : (absent ? 'ABSENT' : 'HOLIDAY');
+    final dark = isDark(context);
+    final background = present
+        ? (dark ? const Color(0xFF087F5B) : const Color(0xFF0B8F65))
+        : (absent
+            ? (dark ? const Color(0xFFB4233F) : const Color(0xFFC62F4B))
+            : const Color(0xFFF5B942));
+    final foreground =
+        absent || present ? Colors.white : const Color(0xFF3B2A08);
+    final icon = present
+        ? Icons.check_rounded
+        : (absent ? Icons.close_rounded : Icons.beach_access_rounded);
+    return Container(
+      key: ValueKey('today_attendance_${label.toLowerCase()}'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: background.withValues(alpha: 0.75)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 12, color: foreground),
+        const SizedBox(width: 3),
+        Text(label,
+            style: TextStyle(
+                fontSize: 9.5, fontWeight: FontWeight.w800, color: foreground)),
+      ]),
+    );
+  }
 }
 
 class _TodayClassRow extends StatelessWidget {
@@ -5197,13 +5275,38 @@ class _AssignmentTaskCard extends StatelessWidget {
                         width: 1,
                         height: 14,
                         color: on.withValues(alpha: 0.24)),
-                    Text(
-                      DateFormat('EEE, d MMM yyyy').format(assignment.date),
-                      style: TextStyle(
-                        fontFamily: 'Montserrat',
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w500,
-                        color: on.withValues(alpha: 0.68),
+                    Container(
+                      key: ValueKey('assignment_date_chip_${assignment.id}'),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: kAssign.withValues(
+                            alpha: isDark(context) ? 0.12 : 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: kAssign.withValues(
+                              alpha: isDark(context) ? 0.25 : 0.2),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: kAssign.withValues(
+                                alpha: isDark(context) ? 0.08 : 0.05),
+                            blurRadius: 5,
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        DateFormat('EEE, d MMM').format(assignment.date),
+                        key: ValueKey('assignment_date_${assignment.id}'),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontFamily: 'Montserrat',
+                          fontSize: 10.5,
+                          height: 1,
+                          fontWeight: FontWeight.w500,
+                          color: onSurf(context).withValues(alpha: 0.88),
+                        ),
                       ),
                     ),
                   ],
@@ -5490,7 +5593,7 @@ CalendarDayKind calendarDayKind(
   var hasAssignment = false;
   var hasExam = false;
   for (final assignment in assignments) {
-    if (assignment.done || !sameDay(assignment.date, day)) continue;
+    if (!sameDay(assignment.date, day)) continue;
     if (assignment.type == 'Assignment') hasAssignment = true;
     if (assignment.type == 'Exam') hasExam = true;
   }
@@ -6018,7 +6121,7 @@ Future<void> showAttendanceSheet(BuildContext context, DateTime day) {
                   Row(children: [
                     option('present', 'Present', Icons.check_circle_rounded),
                     const SizedBox(width: 10),
-                    option('self', 'Self leave', Icons.person_off_rounded),
+                    option('self', 'Absent', Icons.person_off_rounded),
                   ]),
                   const SizedBox(height: 10),
                   Row(children: [
@@ -6621,6 +6724,7 @@ class AttendanceGradientButton extends StatefulWidget {
   final IconData icon;
   final List<Color> colors;
   final Color glow;
+  final Color foregroundColor;
   final VoidCallback onPressed;
 
   const AttendanceGradientButton({
@@ -6629,6 +6733,7 @@ class AttendanceGradientButton extends StatefulWidget {
     required this.icon,
     required this.colors,
     required this.glow,
+    this.foregroundColor = Colors.white,
     required this.onPressed,
   });
 
@@ -6679,14 +6784,19 @@ class _AttendanceGradientButtonState extends State<AttendanceGradientButton> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(widget.icon, size: 17, color: Colors.white),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
+              Icon(widget.icon, size: 15, color: widget.foregroundColor),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: widget.foregroundColor,
+                  ),
                 ),
               ),
             ],
@@ -6763,60 +6873,82 @@ class _AttendancePageState extends State<AttendancePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
               child: Glass(
-                onTap:
-                    todayV == null ? null : () => showAttendanceSheet(c, today),
                 child: AnimatedSize(
                   duration: const Duration(milliseconds: 220),
                   curve: Curves.easeInOutCubic,
                   alignment: Alignment.topCenter,
-                  child: todayV == null
-                      ? Column(
-                          key: const ValueKey('ask'),
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text('Are you going to college today?',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    fontSize: 15.5,
-                                    height: 1.15,
-                                    fontWeight: FontWeight.w700,
-                                    color: on)),
-                            const SizedBox(height: 10),
-                            Row(children: [
-                              Expanded(
-                                child: AttendanceGradientButton(
-                                  label: 'Yes',
-                                  icon: Icons.check_rounded,
-                                  colors: const [
-                                    Color(0xFF18D987),
-                                    Color(0xFF07966A),
-                                  ],
-                                  glow: const Color(0xFF17CF83),
-                                  onPressed: () =>
-                                      store.setAttendance(today, 'present'),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: AttendanceGradientButton(
-                                  label: 'No',
-                                  icon: Icons.close_rounded,
-                                  colors: const [
-                                    Color(0xFFF23B83),
-                                    Color(0xFFD32168),
-                                  ],
-                                  glow: const Color(0xFFEE3A89),
-                                  onPressed: () => showNoReasonSheet(c, today),
-                                ),
-                              ),
-                            ]),
-                          ],
-                        )
-                      : _AttendanceMarkedCard(
+                  child: Column(
+                    key: const ValueKey('attendance_choices'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        todayV == null
+                            ? 'Are you going to college today?'
+                            : 'Today\'s attendance',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 15.5,
+                            height: 1.15,
+                            fontWeight: FontWeight.w700,
+                            color: on),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        Expanded(
+                          child: AttendanceGradientButton(
+                            key: const ValueKey('attendance_choice_present'),
+                            label: 'Present',
+                            icon: Icons.check_rounded,
+                            colors: const [
+                              Color(0xFF0B8F65),
+                              Color(0xFF087F5B),
+                            ],
+                            glow: const Color(0xFF0B8F65),
+                            onPressed: () =>
+                                store.setAttendance(today, 'present'),
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: AttendanceGradientButton(
+                            key: const ValueKey('attendance_choice_absent'),
+                            label: 'Absent',
+                            icon: Icons.close_rounded,
+                            colors: const [
+                              Color(0xFFC62F4B),
+                              Color(0xFFB4233F),
+                            ],
+                            glow: const Color(0xFFC62F4B),
+                            onPressed: () => store.setAttendance(today, 'self'),
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: AttendanceGradientButton(
+                            key: const ValueKey('attendance_choice_holiday'),
+                            label: 'Holiday',
+                            icon: Icons.celebration_rounded,
+                            colors: const [
+                              Color(0xFFF5B942),
+                              Color(0xFFEAB308),
+                            ],
+                            glow: const Color(0xFFF5B942),
+                            foregroundColor: const Color(0xFF3B2A08),
+                            onPressed: () =>
+                                store.setAttendance(today, 'holiday'),
+                          ),
+                        ),
+                      ]),
+                      if (todayV != null) ...[
+                        const SizedBox(height: 12),
+                        _AttendanceMarkedCard(
                           key: const ValueKey('done'),
                           date: today,
                           status: todayV,
                         ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -8485,91 +8617,91 @@ class HabitsTodayCard extends StatelessWidget {
                 builder: (context, constraints) {
                   return SizedBox(
                     height: 29,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: Container(
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
                               color: on.withValues(
-                                alpha: isDark(context) ? 0.14 : 0.11,
-                              ),
+                                  alpha: isDark(context) ? 0.14 : 0.11),
+                              borderRadius: BorderRadius.circular(18),
                             ),
                           ),
-                          TweenAnimationBuilder<Color?>(
-                            tween: ColorTween(end: progressGradient.$1),
+                        ),
+                        TweenAnimationBuilder<Color?>(
+                          tween: ColorTween(end: progressGradient.$1),
+                          duration: reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 420),
+                          curve: Curves.easeInOut,
+                          builder: (context, firstColor, _) =>
+                              TweenAnimationBuilder<Color?>(
+                            tween: ColorTween(end: progressGradient.$2),
                             duration: reduceMotion
                                 ? Duration.zero
                                 : const Duration(milliseconds: 420),
                             curve: Curves.easeInOut,
-                            builder: (context, firstColor, _) =>
-                                TweenAnimationBuilder<Color?>(
-                              tween: ColorTween(end: progressGradient.$2),
+                            builder: (context, secondColor, _) =>
+                                TweenAnimationBuilder<double>(
+                              tween: Tween<double>(begin: 0, end: pct / 100),
                               duration: reduceMotion
                                   ? Duration.zero
                                   : const Duration(milliseconds: 420),
-                              curve: Curves.easeInOut,
-                              builder: (context, secondColor, _) =>
-                                  TweenAnimationBuilder<double>(
-                                tween: Tween<double>(begin: 0, end: pct / 100),
-                                duration: reduceMotion
-                                    ? Duration.zero
-                                    : const Duration(milliseconds: 420),
-                                curve: Curves.easeOutCubic,
-                                builder: (context, progress, _) {
-                                  final start =
-                                      firstColor ?? progressGradient.$1;
-                                  final end =
-                                      secondColor ?? progressGradient.$2;
-                                  final glow = Color.lerp(start, end, 0.45)!;
-                                  return Container(
-                                    width: constraints.maxWidth * progress,
-                                    height: 29,
-                                    key: const ValueKey('habit_progress_fill'),
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [start, end],
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: glow.withValues(
-                                              alpha: isDark(context)
-                                                  ? 0.22
-                                                  : 0.12),
-                                          blurRadius: 8,
-                                        ),
-                                      ],
+                              curve: Curves.easeOutCubic,
+                              builder: (context, progress, _) {
+                                final start = firstColor ?? progressGradient.$1;
+                                final end = secondColor ?? progressGradient.$2;
+                                final glow = Color.lerp(start, end, 0.45)!;
+                                return Container(
+                                  width: constraints.maxWidth * progress,
+                                  height: 29,
+                                  key: const ValueKey('habit_progress_fill'),
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [start, end],
                                     ),
-                                  );
-                                },
-                              ),
+                                    borderRadius: BorderRadius.circular(18),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: glow.withValues(
+                                            alpha: isDark(context)
+                                                ? 0.24 * progress
+                                                : 0.14 * progress),
+                                        blurRadius: 10,
+                                        spreadRadius: 0.5,
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
                             ),
                           ),
-                          Center(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(12)),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 2),
-                                child: Text('$pct%',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
-                                      shadows: const [
-                                        Shadow(
-                                          color: Color(0x66000000),
-                                          blurRadius: 3,
-                                        ),
-                                      ],
-                                    )),
-                              ),
+                        ),
+                        Center(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(12)),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              child: Text('$pct%',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    shadows: const [
+                                      Shadow(
+                                        color: Color(0x66000000),
+                                        blurRadius: 3,
+                                      ),
+                                    ],
+                                  )),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   );
                 },

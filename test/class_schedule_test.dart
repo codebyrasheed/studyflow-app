@@ -298,6 +298,51 @@ void main() {
     expect(find.text('No classes scheduled for today.'), findsOneWidget);
   });
 
+  testWidgets('Dashboard class list follows persisted daily attendance state',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await app.store.load();
+    app.store
+      ..classSchedules.clear()
+      ..attendance.clear();
+    final today = DateTime.now();
+    app.store.addClassSchedule(schedule(
+      id: 'attendance_today',
+      name: 'Networks',
+      weekdays: [today.weekday],
+      begins: DateTime(today.year, today.month, today.day),
+      ends: DateTime(today.year, today.month, today.day),
+    ));
+
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(body: app.TodayClassesCard()),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Networks'), findsOneWidget);
+
+    app.store.setAttendance(today, 'self');
+    await tester.pumpAndSettle();
+    expect(find.text('Networks'), findsNothing);
+    expect(find.text('No classes for today'), findsOneWidget);
+    expect(find.text("You're marked Absent for today."), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('today_attendance_absent')), findsOneWidget);
+
+    app.store.setAttendance(today, 'holiday');
+    await tester.pumpAndSettle();
+    expect(find.text("It's a Holiday. Enjoy your time!"), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('today_attendance_holiday')), findsOneWidget);
+
+    app.store.setAttendance(today, 'present');
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Networks'), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('today_attendance_present')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Dashboard lays out without overflow across sizes and themes',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -305,6 +350,7 @@ void main() {
     app.store.assignments.clear();
     app.store.habits.clear();
     app.store.classSchedules.clear();
+    app.store.attendance.clear();
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);

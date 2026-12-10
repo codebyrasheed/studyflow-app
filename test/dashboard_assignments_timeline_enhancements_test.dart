@@ -88,7 +88,7 @@ void main() {
     }
   });
 
-  testWidgets('Exam cards retain their year-bearing date presentation',
+  testWidgets('Exam cards use the assignment date badge without the year',
       (tester) async {
     app.store.assignments.add(app.Assignment(
       id: 'date_exam',
@@ -105,9 +105,14 @@ void main() {
       home: const Scaffold(body: app.AssignmentsPage()),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Fri, 11 Dec 2026'), findsOneWidget);
-    expect(find.byKey(const ValueKey('assignment_date_chip_date_exam')),
-        findsNothing);
+    expect(find.text('Fri, 11 Dec'), findsOneWidget);
+    expect(find.text('Fri, 11 Dec 2026'), findsNothing);
+    final examChip = tester.widget<Container>(
+        find.byKey(const ValueKey('assignment_date_chip_date_exam')));
+    final examDecoration = examChip.decoration! as BoxDecoration;
+    expect(examDecoration.color, isNotNull);
+    expect(examDecoration.border, isNotNull);
+    expect(examDecoration.borderRadius, BorderRadius.circular(12));
     expect(tester.takeException(), isNull);
   });
 
@@ -263,29 +268,39 @@ void main() {
     final today = DateTime.now();
     final key = app.dayKey(today);
     for (final brightness in [Brightness.light, Brightness.dark]) {
-      app.store.habits
-        ..clear()
-        ..addAll(List.generate(
-          5,
-          (i) => app.Habit(
-            id: 'habit_$i',
-            name: 'Habit $i',
-            iconKey: 'book',
-            days: i < 4 ? [key] : [],
-          ),
+      for (final completedCount in [0, 4, 5]) {
+        app.store.habits
+          ..clear()
+          ..addAll(List.generate(
+            5,
+            (i) => app.Habit(
+              id: 'habit_$i',
+              name: 'Habit $i',
+              iconKey: 'book',
+              days: i < completedCount ? [key] : [],
+            ),
+          ));
+        await tester.pumpWidget(MaterialApp(
+          theme: app.buildTheme(brightness),
+          home: const Scaffold(body: app.HabitsTodayCard()),
         ));
-      await tester.pumpWidget(MaterialApp(
-        theme: app.buildTheme(brightness),
-        home: const Scaffold(body: app.HabitsTodayCard()),
-      ));
-      await tester.pumpAndSettle();
-      final fill = tester
-          .widget<Container>(find.byKey(const ValueKey('habit_progress_fill')));
-      final decoration = fill.decoration! as BoxDecoration;
-      expect(decoration.gradient, isA<LinearGradient>());
-      expect(decoration.boxShadow, isNotEmpty);
-      expect(decoration.boxShadow!.single.color.a, greaterThan(0));
-      expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        final fill = tester.widget<Container>(
+            find.byKey(const ValueKey('habit_progress_fill')));
+        final decoration = fill.decoration! as BoxDecoration;
+        expect(decoration.gradient, isA<LinearGradient>());
+        expect(decoration.boxShadow, hasLength(1));
+        if (completedCount == 0) {
+          expect(decoration.boxShadow!.single.color.a, 0);
+        } else {
+          expect(decoration.boxShadow!.single.color.a, greaterThan(0));
+        }
+        final fillWidth = tester
+            .getSize(find.byKey(const ValueKey('habit_progress_fill')))
+            .width;
+        expect(fillWidth, completedCount == 0 ? 0 : greaterThan(0));
+        expect(tester.takeException(), isNull);
+      }
     }
   });
 }

@@ -77,7 +77,7 @@ void main() {
           app.CalendarDayKind.combined);
     });
 
-    test('completed events do not affect the active heatmap count', () {
+    test('completed events continue contributing to their calendar date', () {
       final completedAssignment = calendarTask(
           id: 'done',
           title: 'Finished essay',
@@ -88,9 +88,9 @@ void main() {
           calendarTask(id: 'exam', title: 'Final', type: 'Exam', date: day);
 
       expect(app.calendarDayKind(day, [completedAssignment]),
-          app.CalendarDayKind.none);
+          app.CalendarDayKind.assignment);
       expect(app.calendarDayKind(day, [completedAssignment, activeExam]),
-          app.CalendarDayKind.exam);
+          app.CalendarDayKind.combined);
       expect(app.calendarDayKind(DateTime(2026, 12, 1), [activeExam]),
           app.CalendarDayKind.none);
     });
@@ -208,14 +208,15 @@ void main() {
     app.store.updateAssignment(exam);
     await tester.pumpAndSettle();
     expect(cellGradientColors(today),
-        [const Color(0xFF2E6FA8), const Color(0xFF357BB8)]);
+        [const Color(0xFFD4A437), const Color(0xFFE0B54D)]);
     expect(find.text('Networks Exam'), findsOneWidget);
     expect(find.text('Completed'), findsWidgets);
 
     assignment.date = tomorrow;
     app.store.updateAssignment(assignment);
     await tester.pumpAndSettle();
-    expect(cellGradientColors(today), isNull);
+    expect(cellGradientColors(today),
+        [const Color(0xFFD4A437), const Color(0xFFE0B54D)]);
     expect(
         find.byWidgetPredicate((widget) =>
             widget is RichText &&

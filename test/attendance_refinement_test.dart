@@ -12,7 +12,7 @@ void main() {
     app.store.attendance.clear();
   });
 
-  testWidgets('Yes replaces the attendance question with Present',
+  testWidgets('Present records today and the three choices stay visible',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: app.buildTheme(Brightness.dark),
@@ -21,13 +21,20 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Are you going to college today?'), findsOneWidget);
-    expect(find.byKey(const ValueKey('attendance_marked_card')), findsNothing);
-    await tester.tap(find.text('Yes'));
+    expect(find.byKey(const ValueKey('attendance_choice_present')),
+        findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('attendance_choice_absent')), findsOneWidget);
+    expect(find.byKey(const ValueKey('attendance_choice_holiday')),
+        findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('attendance_choice_present')));
     await tester.pumpAndSettle();
 
     final today = app.dayKey(DateTime.now());
     expect(app.store.attendance, {today: 'present'});
-    expect(find.text('Are you going to college today?'), findsNothing);
+    expect(find.text('Today\'s attendance'), findsOneWidget);
+    expect(find.byKey(const ValueKey('attendance_choice_present')),
+        findsOneWidget);
     expect(
         find.byKey(const ValueKey('attendance_marked_card')), findsOneWidget);
     expect(
@@ -38,7 +45,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('No keeps the reason choice and then shows Absent for self leave',
+  testWidgets('Absent is recorded directly and displayed as Absent',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: app.buildTheme(Brightness.dark),
@@ -46,17 +53,13 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('No'));
-    await tester.pumpAndSettle();
-    expect(find.text('Why not?'), findsOneWidget);
-    expect(app.store.attendance, isEmpty);
-    await tester.tap(find.text('Self leave'));
+    await tester.tap(find.byKey(const ValueKey('attendance_choice_absent')));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
 
     final today = app.dayKey(DateTime.now());
     expect(app.store.attendance, {today: 'self'});
-    expect(find.text('Are you going to college today?'), findsNothing);
+    expect(find.text('Today\'s attendance'), findsOneWidget);
     expect(
         find.byKey(const ValueKey('attendance_marked_card')), findsOneWidget);
     expect(
@@ -64,6 +67,34 @@ void main() {
             of: find.byKey(const ValueKey('attendance_marked_card')),
             matching: find.text('Absent')),
         findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Holiday records persist separately from other dates',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: app.buildTheme(Brightness.light),
+      home: const Scaffold(body: app.AttendancePage()),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('attendance_choice_holiday')));
+    await tester.pumpAndSettle();
+    final today = DateTime.now();
+    final yesterday = DateTime(today.year, today.month, today.day - 1);
+    app.store.setAttendance(yesterday, 'present');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(app.store.attendance[app.dayKey(today)], 'holiday');
+    expect(app.store.attendance[app.dayKey(yesterday)], 'present');
+    expect(app.attStats().holidays, 1);
+    expect(app.attStats().absent, 0);
+    expect((await SharedPreferences.getInstance()).getString('attendance'),
+        isNotNull);
+    await app.store.load();
+    expect(app.store.attendance[app.dayKey(today)], 'holiday');
+    expect(app.store.attendance[app.dayKey(yesterday)], 'present');
     expect(tester.takeException(), isNull);
   });
 
