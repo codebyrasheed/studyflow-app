@@ -2424,115 +2424,220 @@ class _SettingsPageState extends State<SettingsPage> {
       );
 }
 
-class _ProfileImageCropDialog extends StatefulWidget {
+class ProfileImageCropDialog extends StatefulWidget {
   final ui.Image image;
-  const _ProfileImageCropDialog({required this.image});
+  const ProfileImageCropDialog({super.key, required this.image});
   @override
-  State<_ProfileImageCropDialog> createState() =>
-      _ProfileImageCropDialogState();
+  State<ProfileImageCropDialog> createState() => _ProfileImageCropDialogState();
 }
 
-class _ProfileImageCropDialogState extends State<_ProfileImageCropDialog> {
+class _ProfileImageCropDialogState extends State<ProfileImageCropDialog> {
   double _zoom = 1, _gestureZoom = 1;
   Offset _offset = Offset.zero;
-  Future<Uint8List?> _crop(double side, double width) async {
-    final scaledWidth = width * _zoom;
-    final scaledHeight = scaledWidth * widget.image.height / widget.image.width;
-    final left = (side - scaledWidth) / 2 + _offset.dx;
-    final top = (side - scaledHeight) / 2 + _offset.dy;
-    final srcScale = widget.image.width / scaledWidth;
-    final src = Rect.fromLTWH(
-        (-left * srcScale).clamp(0.0, widget.image.width.toDouble()),
-        (-top * srcScale).clamp(0.0, widget.image.height.toDouble()),
-        side * srcScale,
-        side * srcScale);
-    final rect = Rect.fromLTRB(
-        src.left,
-        src.top,
-        (src.left + src.width).clamp(0.0, widget.image.width.toDouble()),
-        (src.top + src.height).clamp(0.0, widget.image.height.toDouble()));
+
+  double _imageScale(double side) => math.max(
+        side / widget.image.width,
+        side / widget.image.height,
+      );
+
+  void _clampOffset(double side) {
+    final scale = _imageScale(side) * _zoom;
+    final maxX = math.max(0.0, (widget.image.width * scale - side) / 2);
+    final maxY = math.max(0.0, (widget.image.height * scale - side) / 2);
+    _offset = Offset(
+      _offset.dx.clamp(-maxX, maxX),
+      _offset.dy.clamp(-maxY, maxY),
+    );
+  }
+
+  Rect _sourceCropRect(double side) {
+    final scale = _imageScale(side) * _zoom;
+    final displayedWidth = widget.image.width * scale;
+    final displayedHeight = widget.image.height * scale;
+    final left = (side - displayedWidth) / 2 + _offset.dx;
+    final top = (side - displayedHeight) / 2 + _offset.dy;
+    final cropSize = math.min(
+      side / scale,
+      math.min(widget.image.width, widget.image.height).toDouble(),
+    );
+    final maxLeft = math.max(0.0, widget.image.width - cropSize);
+    final maxTop = math.max(0.0, widget.image.height - cropSize);
+    final sourceLeft = (-left / scale).clamp(0.0, maxLeft);
+    final sourceTop = (-top / scale).clamp(0.0, maxTop);
+    return Rect.fromLTWH(sourceLeft, sourceTop, cropSize, cropSize);
+  }
+
+  Future<Uint8List?> _crop(double side) async {
+    final source = _sourceCropRect(side);
     final recorder = ui.PictureRecorder();
     Canvas(recorder).drawImageRect(
         widget.image,
-        rect,
+        source,
         const Rect.fromLTWH(0, 0, 512, 512),
         Paint()..filterQuality = FilterQuality.medium);
     final image = await recorder.endRecording().toImage(512, 512);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    return data?.buffer.asUint8List();
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data?.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final side =
-        math.min(300.0, math.max(180.0, MediaQuery.sizeOf(context).width - 56));
-    final scale =
-        math.max(side / widget.image.width, side / widget.image.height);
-    final width = widget.image.width * scale,
-        height = widget.image.height * scale;
-    void clampPan() {
-      final maxX = math.max(0.0, (width * _zoom - side) / 2);
-      final maxY = math.max(0.0, (height * _zoom - side) / 2);
-      _offset =
-          Offset(_offset.dx.clamp(-maxX, maxX), _offset.dy.clamp(-maxY, maxY));
-    }
+    final size = MediaQuery.sizeOf(context);
+    final side = math.min(
+      300.0,
+      math.max(120.0, math.min(size.width - 56, size.height - 300)),
+    );
 
     return AlertDialog(
-        title: const Text('Adjust profile photo'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
+      title: const Text('Adjust profile photo'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
           SizedBox.square(
-              dimension: side,
-              child: ClipRect(
-                  child: GestureDetector(
+            dimension: side,
+            child: ClipRect(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onScaleStart: (_) => _gestureZoom = _zoom,
-                onScaleUpdate: (d) => setState(() {
-                  _zoom = (_gestureZoom * d.scale).clamp(1.0, 4.0);
-                  _offset += d.focalPointDelta;
-                  clampPan();
+                onScaleUpdate: (details) => setState(() {
+                  _zoom = (_gestureZoom * details.scale).clamp(1.0, 4.0);
+                  _offset += details.focalPointDelta;
+                  _clampOffset(side);
                 }),
-                child: Stack(alignment: Alignment.center, children: [
-                  Transform.translate(
+                child: Stack(fit: StackFit.expand, children: [
+                  CustomPaint(
+                    painter: _ProfileImageCropPainter(
+                      image: widget.image,
+                      zoom: _zoom,
                       offset: _offset,
-                      child: Transform.scale(
-                          scale: _zoom,
-                          child: RawImage(
-                              image: widget.image,
-                              width: width,
-                              height: height,
-                              fit: BoxFit.fill))),
-                  IgnorePointer(
-                      child: Container(
-                          decoration: BoxDecoration(
-                              border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.9),
-                                  width: 2)))),
+                    ),
+                  ),
+                  const IgnorePointer(
+                    child: CustomPaint(painter: _ProfileImageCropGuide()),
+                  ),
                 ]),
-              ))),
+              ),
+            ),
+          ),
           const SizedBox(height: 8),
-          Text('Drag to reposition · Pinch to zoom'),
+          Row(children: [
+            const Expanded(child: Text('Drag to reposition · Pinch to zoom')),
+            TextButton.icon(
+              onPressed: _zoom == 1 && _offset == Offset.zero
+                  ? null
+                  : () => setState(() {
+                        _zoom = 1;
+                        _gestureZoom = 1;
+                        _offset = Offset.zero;
+                      }),
+              icon: const Icon(Icons.refresh_rounded, size: 17),
+              label: const Text('Reset'),
+            ),
+          ]),
           Slider(
-              value: _zoom,
-              min: 1,
-              max: 4,
-              onChanged: (v) => setState(() {
-                    _zoom = v;
-                    clampPan();
-                  })),
+            value: _zoom,
+            min: 1,
+            max: 4,
+            onChanged: (value) => setState(() {
+              _zoom = value;
+              _clampOffset(side);
+            }),
+          ),
         ]),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () async {
-                final bytes = await _crop(side, width);
-                if (context.mounted && bytes != null)
-                  Navigator.pop(context, bytes);
-              },
-              child: const Text('Use photo')),
-        ]);
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            final bytes = await _crop(side);
+            if (context.mounted && bytes != null) {
+              Navigator.pop(context, bytes);
+            }
+          },
+          child: const Text('Use photo'),
+        ),
+      ],
+    );
   }
+}
+
+class _ProfileImageCropPainter extends CustomPainter {
+  final ui.Image image;
+  final double zoom;
+  final Offset offset;
+
+  const _ProfileImageCropPainter({
+    required this.image,
+    required this.zoom,
+    required this.offset,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale =
+        math.max(size.width / image.width, size.height / image.height) * zoom;
+    final width = image.width * scale;
+    final height = image.height * scale;
+    final destination = Rect.fromLTWH(
+      (size.width - width) / 2 + offset.dx,
+      (size.height - height) / 2 + offset.dy,
+      width,
+      height,
+    );
+    canvas
+      ..save()
+      ..clipRect(Offset.zero & size)
+      ..drawImageRect(
+        image,
+        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        destination,
+        Paint()..filterQuality = FilterQuality.medium,
+      )
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_ProfileImageCropPainter oldDelegate) =>
+      oldDelegate.image != image ||
+      oldDelegate.zoom != zoom ||
+      oldDelegate.offset != offset;
+}
+
+class _ProfileImageCropGuide extends CustomPainter {
+  const _ProfileImageCropGuide();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final circle = Rect.fromCircle(
+      center: size.center(Offset.zero),
+      radius: math.min(size.width, size.height) / 2 - 2,
+    );
+    final shade = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addOval(circle);
+    canvas.drawPath(
+      shade,
+      Paint()..color = Colors.black.withValues(alpha: 0.42),
+    );
+    canvas.drawCircle(
+      circle.center,
+      circle.width / 2,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.95)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ProfileImageCropGuide oldDelegate) => false;
 }
 
 class MyProfilePage extends StatefulWidget {
@@ -2606,21 +2711,46 @@ class _MyProfilePageState extends State<MyProfilePage> {
         _message('Choose an image no larger than 20 MB.');
         return;
       }
-      final codec = await instantiateImageCodec(bytes,
-          targetWidth: 1600, targetHeight: 1600);
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      if (frame.image.width == 0 || frame.image.height == 0) {
-        frame.image.dispose();
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      late final ui.Codec decodedCodec;
+      try {
+        final descriptor = await ui.ImageDescriptor.encoded(buffer);
+        try {
+          final longestSide = math.max(descriptor.width, descriptor.height);
+          final targetSide = math.min(1600, longestSide);
+          decodedCodec = await descriptor.instantiateCodec(
+            targetWidth:
+                descriptor.width >= descriptor.height ? targetSide : null,
+            targetHeight:
+                descriptor.height > descriptor.width ? targetSide : null,
+          );
+        } finally {
+          descriptor.dispose();
+        }
+      } finally {
+        buffer.dispose();
+      }
+      late final ui.Image sourceImage;
+      try {
+        sourceImage = (await decodedCodec.getNextFrame()).image;
+      } finally {
+        decodedCodec.dispose();
+      }
+      if (sourceImage.width == 0 || sourceImage.height == 0) {
+        sourceImage.dispose();
         _message('That image could not be decoded. Choose another file.');
         return;
       }
-      final cropped = await showDialog<Uint8List>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => _ProfileImageCropDialog(image: frame.image),
-      );
-      frame.image.dispose();
+      Uint8List? cropped;
+      try {
+        cropped = await showDialog<Uint8List>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => ProfileImageCropDialog(image: sourceImage),
+        );
+      } finally {
+        sourceImage.dispose();
+      }
       if (!mounted || cropped == null) return;
       setState(() {
         _pendingImage = cropped;
