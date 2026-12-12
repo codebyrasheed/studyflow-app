@@ -2314,7 +2314,6 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: store,
         builder: (context, _) {
-          final on = onSurf(context);
           return screenFrame(
             context,
             Column(children: [
@@ -2322,93 +2321,98 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: 'Settings', subtitle: 'Make StudyFlow work for you'),
               Expanded(
                 child: ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                     children: [
                       _SettingsGroup(
-                        title: 'My Profile',
+                        title: 'Profile',
                         icon: Icons.person_outline_rounded,
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.person_outline_rounded,
-                              color: kAccent),
-                          title: const Text('My Profile'),
-                          subtitle:
-                              const Text('Manage your name, photo and details'),
-                          trailing: const Icon(Icons.chevron_right_rounded),
+                        child: _SettingsNavRow(
+                          icon: Icons.person_outline_rounded,
+                          title: 'My Profile',
+                          description: 'Manage your name, photo and details',
                           onTap: () =>
                               openScreen(context, const MyProfilePage()),
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 10),
                       _SettingsGroup(
-                        title: 'Appearance',
-                        icon: Icons.palette_outlined,
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Choose your theme',
-                                  style: TextStyle(
-                                      fontSize: 14,
-                                      color: on.withValues(alpha: 0.68))),
-                              const SizedBox(height: 12),
-                              Wrap(spacing: 10, children: [
-                                ChoiceChip(
-                                  avatar: const Icon(Icons.light_mode_rounded,
-                                      size: 18),
-                                  label: const Text('Light mode'),
-                                  selected: store.mode == ThemeMode.light,
-                                  selectedColor: kAccent.withValues(alpha: 0.3),
-                                  onSelected: (_) =>
-                                      store.setMode(ThemeMode.light),
-                                ),
-                                ChoiceChip(
-                                  avatar: const Icon(Icons.dark_mode_rounded,
-                                      size: 18),
-                                  label: const Text('Dark mode'),
-                                  selected: store.mode == ThemeMode.dark,
-                                  selectedColor: kAccent.withValues(alpha: 0.3),
-                                  onSelected: (_) =>
-                                      store.setMode(ThemeMode.dark),
-                                ),
-                              ]),
-                            ]),
+                        title: 'Notifications & Reminders',
+                        icon: Icons.notifications_active_outlined,
+                        child: Column(children: [
+                          const _NotificationPermissionRow(),
+                          _SettingsDivider(),
+                          _SettingsNavRow(
+                            icon: Icons.schedule_rounded,
+                            title: 'Reminder Settings',
+                            description:
+                                'Habits, assignments, exams & attendance',
+                            onTap: () => openScreen(
+                                context, const NotificationSettingsPage()),
+                          ),
+                        ]),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 10),
                       _SettingsGroup(
-                        title: 'Haptics',
-                        icon: Icons.vibration_rounded,
-                        child: _SettingsSwitchRow(
-                          icon: Icons.vibration_rounded,
-                          title: 'Haptic feedback',
-                          description: 'Use subtle vibration for actions',
-                          value: store.hapticFeedbackEnabled,
-                          onChanged: store.setHapticFeedbackEnabled,
-                        ),
+                        title: 'Preferences',
+                        icon: Icons.tune_rounded,
+                        child: Column(children: [
+                          Row(children: [
+                            const _SettingsRowIcon(
+                                icon: Icons.palette_outlined),
+                            const SizedBox(width: 11),
+                            const Expanded(
+                              child: _SettingsRowLabel(
+                                  title: 'Appearance',
+                                  description: 'Light or dark mode'),
+                            ),
+                            SegmentedButton<ThemeMode>(
+                              showSelectedIcon: false,
+                              segments: const [
+                                ButtonSegment(
+                                    value: ThemeMode.light,
+                                    icon: Icon(Icons.light_mode_rounded,
+                                        size: 17)),
+                                ButtonSegment(
+                                    value: ThemeMode.dark,
+                                    icon: Icon(Icons.dark_mode_rounded,
+                                        size: 17)),
+                              ],
+                              selected: {store.mode},
+                              onSelectionChanged: (value) =>
+                                  store.setMode(value.first),
+                            ),
+                          ]),
+                          _SettingsDivider(),
+                          _SettingsSwitchRow(
+                            icon: Icons.vibration_rounded,
+                            title: 'Haptic feedback',
+                            description: 'Feedback for actions',
+                            value: store.hapticFeedbackEnabled,
+                            onChanged: store.setHapticFeedbackEnabled,
+                          ),
+                        ]),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 10),
                       _SettingsGroup(
                         key: _assignmentsKey,
-                        title: 'Assignments',
-                        icon: Icons.assignment_outlined,
+                        title: 'Task Management',
+                        icon: Icons.task_alt_rounded,
                         child: _SettingsSwitchRow(
                           icon: Icons.swipe_rounded,
-                          title: 'Swipe actions',
+                          title: 'Assignment swipe actions',
                           description:
-                              'Swipe right to complete or left to delete.',
+                              'Swipe right to complete, left to delete',
                           value: store.swipeActions,
                           onChanged: (_) => store.toggleSwipe(),
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 10),
                       _SettingsGroup(
                         title: 'About',
                         icon: Icons.info_outline_rounded,
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.info_outline_rounded,
-                              color: kAccent),
-                          title: const Text('StudyFlow and its developer'),
-                          trailing: const Icon(Icons.chevron_right_rounded),
+                        child: _SettingsNavRow(
+                          icon: Icons.info_outline_rounded,
+                          title: 'StudyFlow and its developer',
                           onTap: () => openScreen(context, const AboutPage()),
                         ),
                       ),
@@ -3243,18 +3247,150 @@ class _SettingsGroup extends StatelessWidget {
     final on = onSurf(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(2, 0, 2, 9),
+        padding: const EdgeInsets.fromLTRB(2, 0, 2, 6),
         child: Row(children: [
-          Icon(icon, size: 19, color: kAccent),
-          const SizedBox(width: 8),
+          Icon(icon, size: 17, color: kAccent),
+          const SizedBox(width: 7),
           Text(title,
               style: TextStyle(
-                  fontSize: 17, fontWeight: FontWeight.w700, color: on)),
+                  fontSize: 15.5, fontWeight: FontWeight.w700, color: on)),
         ]),
       ),
-      Glass(radius: 20, padding: const EdgeInsets.all(14), child: child),
+      Glass(
+          radius: 18,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          child: child),
     ]);
   }
+}
+
+class _SettingsRowIcon extends StatelessWidget {
+  final IconData icon;
+  const _SettingsRowIcon({required this.icon});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: kAccent.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, size: 20, color: kAccent),
+      );
+}
+
+class _SettingsRowLabel extends StatelessWidget {
+  final String title;
+  final String? description;
+  const _SettingsRowLabel({required this.title, this.description});
+
+  @override
+  Widget build(BuildContext context) {
+    final on = onSurf(context);
+    return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 14.5, fontWeight: FontWeight.w700, color: on)),
+          if (description != null)
+            Text(description!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 11.5, color: on.withValues(alpha: 0.62))),
+        ]);
+  }
+}
+
+class _SettingsDivider extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Divider(
+            height: 1,
+            thickness: 1,
+            color: onSurf(context).withValues(alpha: 0.09)),
+      );
+}
+
+class _SettingsNavRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? description;
+  final VoidCallback onTap;
+  const _SettingsNavRow({
+    required this.icon,
+    required this.title,
+    this.description,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              _SettingsRowIcon(icon: icon),
+              const SizedBox(width: 11),
+              Expanded(
+                  child: _SettingsRowLabel(
+                      title: title, description: description)),
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right_rounded,
+                  size: 23, color: onSurf(context).withValues(alpha: 0.68)),
+            ]),
+          ),
+        ),
+      );
+}
+
+class _NotificationPermissionRow extends StatelessWidget {
+  const _NotificationPermissionRow();
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: notifier.allowed,
+        builder: (ctx, allowed, _) => Row(children: [
+          _SettingsRowIcon(
+              icon: allowed
+                  ? Icons.notifications_active_rounded
+                  : Icons.notifications_off_rounded),
+          const SizedBox(width: 11),
+          Expanded(
+            child: _SettingsRowLabel(
+              title: allowed
+                  ? 'Notifications are on'
+                  : 'Notifications are blocked',
+              description: allowed
+                  ? 'Reminders can arrive when the app is closed'
+                  : "Allow them in your phone's app settings",
+            ),
+          ),
+          const SizedBox(width: 7),
+          FilledButton.tonal(
+            style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 13)),
+            onPressed: () async {
+              if (allowed) {
+                await notifier.sendTest();
+              } else {
+                await notifier.requestPermission();
+              }
+            },
+            child: Text(allowed ? 'Test' : 'Allow'),
+          ),
+        ]),
+      );
 }
 
 class _SettingsSwitchRow extends StatelessWidget {
@@ -3271,24 +3407,13 @@ class _SettingsSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final on = onSurf(context);
     return ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 56),
+        constraints: const BoxConstraints(minHeight: 50),
         child: Row(children: [
-          Icon(icon, size: 20, color: kAccent),
-          const SizedBox(width: 12),
+          _SettingsRowIcon(icon: icon),
+          const SizedBox(width: 11),
           Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(title,
-                    style: TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w700, color: on)),
-                const SizedBox(height: 2),
-                Text(description,
-                    style: TextStyle(
-                        fontSize: 12.5, color: on.withValues(alpha: 0.6))),
-              ])),
+              child: _SettingsRowLabel(title: title, description: description)),
           Switch(value: value, activeTrackColor: kAccent, onChanged: onChanged),
         ]));
   }
@@ -7918,10 +8043,6 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
             SubHeader(
               title: 'Notifications',
               subtitle: unread == 0 ? 'All caught up' : '$unread unread',
-              actions: [
-                GlassIconBtn(Icons.tune_rounded,
-                    () => openScreen(c, const NotificationSettingsPage())),
-              ],
             ),
             SizedBox(
               height: 44,
