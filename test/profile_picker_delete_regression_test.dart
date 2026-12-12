@@ -11,6 +11,7 @@ import 'package:study_flow/main.dart' as app;
 class _PendingFilePicker extends FilePicker {
   final Completer<FilePickerResult?> result = Completer<FilePickerResult?>();
   int launches = 0;
+  bool? requestedWithData;
   Object? failure;
 
   @override
@@ -29,6 +30,7 @@ class _PendingFilePicker extends FilePicker {
     bool readSequential = false,
   }) {
     launches++;
+    requestedWithData = withData;
     if (failure != null) return Future<FilePickerResult?>.error(failure!);
     return result.future;
   }
@@ -96,6 +98,7 @@ void main() {
     await tester.pump();
 
     expect(picker.launches, 1);
+    expect(picker.requestedWithData, isFalse);
     expect(_profileCanPop(tester), isFalse);
     expect(tester.widget<OutlinedButton>(changePhoto).onPressed, isNull);
 

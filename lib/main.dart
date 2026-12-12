@@ -2692,20 +2692,30 @@ class _MyProfilePageState extends State<MyProfilePage> {
     if (!mounted || _saving || _pickingImage) return;
     setState(() => _pickingImage = true);
     try {
+      // Let PopScope publish its temporary route lock before the platform
+      // picker launches its own Android activity.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+
       final result = await FilePicker.platform.pickFiles(
         type: FileType.image,
         allowMultiple: false,
-        withData: true,
+        // On Android, withData=true makes the plugin allocate a native
+        // ByteArray for the entire photo before returning it to Flutter.
+        // Use the plugin's cached path and read it on the Dart side instead.
+        withData: false,
       );
       if (!mounted || result == null || result.files.isEmpty) return;
       final file = result.files.single;
-      final dot = file.name.lastIndexOf('.');
-      final extension =
-          dot < 0 ? '' : file.name.substring(dot + 1).toLowerCase();
-      const supported = {'jpg', 'jpeg', 'png', 'webp', 'bmp'};
-      final bytes = file.bytes;
-      if (!supported.contains(extension) || bytes == null || bytes.isEmpty) {
-        _message('Choose a JPG, PNG, WEBP or BMP image.');
+      if (file.size > 20 * 1024 * 1024) {
+        _message('Choose an image no larger than 20 MB.');
+        return;
+      }
+      final bytes = file.bytes ??
+          (file.path == null ? null : await File(file.path!).readAsBytes());
+      if (!mounted) return;
+      if (bytes == null || bytes.isEmpty) {
+        _message('That image could not be read. Choose another file.');
         return;
       }
       if (bytes.length > 20 * 1024 * 1024) {
