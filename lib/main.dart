@@ -2654,8 +2654,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
   late final TextEditingController _bioController;
   String _dateOfBirth = '';
   Uint8List? _pendingImage;
-  bool _removeImage = false;
   bool _saving = false;
+  bool _pickingImage = false;
   bool _allowPop = false;
 
   bool get _hasChanges =>
@@ -2663,8 +2663,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
       _emailController.text.trim() != store.profileEmail ||
       _bioController.text.trim() != store.profileBio ||
       _dateOfBirth != store.profileDateOfBirth ||
-      _pendingImage != null ||
-      _removeImage;
+      _pendingImage != null;
 
   @override
   void initState() {
@@ -2690,6 +2689,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
   }
 
   Future<void> _pickImage() async {
+    if (!mounted || _saving || _pickingImage) return;
+    setState(() => _pickingImage = true);
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.image,
@@ -2754,10 +2755,66 @@ class _MyProfilePageState extends State<MyProfilePage> {
       if (!mounted || cropped == null) return;
       setState(() {
         _pendingImage = cropped;
-        _removeImage = false;
       });
     } catch (_) {
       if (mounted) _message("Couldn't read that image. Choose another file.");
+    } finally {
+      if (mounted) setState(() => _pickingImage = false);
+    }
+  }
+
+  Future<void> _removeProfilePhoto() async {
+    if (_saving || _pickingImage) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remove profile photo?'),
+        content: const Text(
+            'Your custom profile picture will be removed and replaced with the default avatar.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final previousImagePath = store.profileImagePath;
+    setState(() => _saving = true);
+    try {
+      final saved = await store.saveProfile(
+        displayName: store.profileDisplayName,
+        imagePath: null,
+        dateOfBirth: store.profileDateOfBirth,
+        email: store.profileEmail,
+        bio: store.profileBio,
+      );
+      if (!saved) {
+        if (mounted) _message("Couldn't remove the profile photo. Try again.");
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() => _pendingImage = null);
+      if (previousImagePath != null) {
+        try {
+          final directory = await _profileImageDirectory();
+          await _deleteManagedImage(previousImagePath, directory);
+        } catch (_) {
+          // The stored reference is cleared even if an old file cannot be removed.
+        }
+      }
+      if (mounted) _message('Profile photo removed.');
+    } catch (_) {
+      if (mounted) _message("Couldn't remove the profile photo. Try again.");
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -2771,11 +2828,11 @@ class _MyProfilePageState extends State<MyProfilePage> {
   Future<void> _deleteManagedImage(String? path, Directory directory) async {
     if (path == null || path.isEmpty) return;
     final file = File(path).absolute;
-    final directoryUri = directory.absolute.uri;
-    final fileUri = file.uri;
-    final filename =
-        fileUri.pathSegments.isEmpty ? '' : fileUri.pathSegments.last;
-    if (!fileUri.path.startsWith(directoryUri.path) ||
+    final filename = file.uri.pathSegments.isEmpty
+        ? ''
+        : file.uri.pathSegments.last;
+    if (await file.parent.resolveSymbolicLinks() !=
+            await directory.resolveSymbolicLinks() ||
         !filename.startsWith('profile_')) {
       return;
     }
@@ -2791,7 +2848,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
     final name = _nameController.text.trim();
     final email = _emailController.text.trim();
     final oldImagePath = store.profileImagePath;
-    var imagePath = _removeImage ? null : store.profileImagePath;
+    var imagePath = store.profileImagePath;
     String? newImagePath;
     Directory? imageDirectory;
     setState(() => _saving = true);
@@ -2824,7 +2881,6 @@ class _MyProfilePageState extends State<MyProfilePage> {
       if (!mounted) return;
       setState(() {
         _pendingImage = null;
-        _removeImage = false;
       });
       _message('Profile saved.');
     } catch (_) {
@@ -2838,7 +2894,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
   }
 
   Future<void> _handleBack() async {
-    if (_saving) return;
+    if (_saving || _pickingImage) return;
     if (!_hasChanges) {
       Navigator.of(context).pop();
       return;
@@ -2887,14 +2943,13 @@ class _MyProfilePageState extends State<MyProfilePage> {
   Widget build(BuildContext context) {
     final on = onSurf(context);
     final savedImagePath = store.profileImagePath;
-    final hasCustomImage = savedImagePath != null || _pendingImage != null;
-    final canShowSavedImage = !_removeImage &&
-        savedImagePath != null &&
-        File(savedImagePath).existsSync();
+    final canShowSavedImage =
+        savedImagePath != null && File(savedImagePath).existsSync();
+    final hasCustomImage = canShowSavedImage || _pendingImage != null;
     return PopScope(
-      canPop: !_hasChanges || _allowPop,
+      canPop: _allowPop || (!_pickingImage && !_hasChanges),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _hasChanges) _handleBack();
+        if (!didPop && !_pickingImage && _hasChanges) _handleBack();
       },
       child: screenFrame(
         context,
@@ -2993,23 +3048,22 @@ class _MyProfilePageState extends State<MyProfilePage> {
                             spacing: 8,
                             children: [
                               OutlinedButton.icon(
-                                onPressed: _saving ? null : _pickImage,
+                                onPressed: _saving || _pickingImage
+                                    ? null
+                                    : _pickImage,
                                 icon: const Icon(Icons.photo_library_outlined),
                                 label: Text(
-                                  hasCustomImage && !_removeImage
+                                  hasCustomImage
                                       ? 'Change photo'
                                       : 'Choose photo',
                                 ),
                               ),
-                              if (hasCustomImage && !_removeImage)
+                              if (hasCustomImage)
                                 IconButton(
                                   tooltip: 'Remove photo',
-                                  onPressed: _saving
+                                  onPressed: _saving || _pickingImage
                                       ? null
-                                      : () => setState(() {
-                                            _pendingImage = null;
-                                            _removeImage = true;
-                                          }),
+                                      : _removeProfilePhoto,
                                   style: IconButton.styleFrom(
                                     foregroundColor: const Color(0xFFE56B78),
                                     backgroundColor: const Color(0xFFE56B78)
