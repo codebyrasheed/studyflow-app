@@ -2424,222 +2424,6 @@ class _SettingsPageState extends State<SettingsPage> {
       );
 }
 
-class ProfileImageCropDialog extends StatefulWidget {
-  final ui.Image image;
-  const ProfileImageCropDialog({super.key, required this.image});
-  @override
-  State<ProfileImageCropDialog> createState() => _ProfileImageCropDialogState();
-}
-
-class _ProfileImageCropDialogState extends State<ProfileImageCropDialog> {
-  double _zoom = 1, _gestureZoom = 1;
-  Offset _offset = Offset.zero;
-
-  double _imageScale(double side) => math.max(
-        side / widget.image.width,
-        side / widget.image.height,
-      );
-
-  void _clampOffset(double side) {
-    final scale = _imageScale(side) * _zoom;
-    final maxX = math.max(0.0, (widget.image.width * scale - side) / 2);
-    final maxY = math.max(0.0, (widget.image.height * scale - side) / 2);
-    _offset = Offset(
-      _offset.dx.clamp(-maxX, maxX),
-      _offset.dy.clamp(-maxY, maxY),
-    );
-  }
-
-  Rect _sourceCropRect(double side) {
-    final scale = _imageScale(side) * _zoom;
-    final displayedWidth = widget.image.width * scale;
-    final displayedHeight = widget.image.height * scale;
-    final left = (side - displayedWidth) / 2 + _offset.dx;
-    final top = (side - displayedHeight) / 2 + _offset.dy;
-    final cropSize = math.min(
-      side / scale,
-      math.min(widget.image.width, widget.image.height).toDouble(),
-    );
-    final maxLeft = math.max(0.0, widget.image.width - cropSize);
-    final maxTop = math.max(0.0, widget.image.height - cropSize);
-    final sourceLeft = (-left / scale).clamp(0.0, maxLeft);
-    final sourceTop = (-top / scale).clamp(0.0, maxTop);
-    return Rect.fromLTWH(sourceLeft, sourceTop, cropSize, cropSize);
-  }
-
-  Future<Uint8List?> _crop(double side) async {
-    final source = _sourceCropRect(side);
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder).drawImageRect(
-        widget.image,
-        source,
-        const Rect.fromLTWH(0, 0, 512, 512),
-        Paint()..filterQuality = FilterQuality.medium);
-    final image = await recorder.endRecording().toImage(512, 512);
-    try {
-      final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      return data?.buffer.asUint8List();
-    } finally {
-      image.dispose();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final side = math.min(
-      300.0,
-      math.max(120.0, math.min(size.width - 56, size.height - 300)),
-    );
-
-    return AlertDialog(
-      title: const Text('Adjust profile photo'),
-      content: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox.square(
-            dimension: side,
-            child: ClipRect(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onScaleStart: (_) => _gestureZoom = _zoom,
-                onScaleUpdate: (details) => setState(() {
-                  _zoom = (_gestureZoom * details.scale).clamp(1.0, 4.0);
-                  _offset += details.focalPointDelta;
-                  _clampOffset(side);
-                }),
-                child: Stack(fit: StackFit.expand, children: [
-                  CustomPaint(
-                    painter: _ProfileImageCropPainter(
-                      image: widget.image,
-                      zoom: _zoom,
-                      offset: _offset,
-                    ),
-                  ),
-                  const IgnorePointer(
-                    child: CustomPaint(painter: _ProfileImageCropGuide()),
-                  ),
-                ]),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(children: [
-            const Expanded(child: Text('Drag to reposition · Pinch to zoom')),
-            TextButton.icon(
-              onPressed: _zoom == 1 && _offset == Offset.zero
-                  ? null
-                  : () => setState(() {
-                        _zoom = 1;
-                        _gestureZoom = 1;
-                        _offset = Offset.zero;
-                      }),
-              icon: const Icon(Icons.refresh_rounded, size: 17),
-              label: const Text('Reset'),
-            ),
-          ]),
-          Slider(
-            value: _zoom,
-            min: 1,
-            max: 4,
-            onChanged: (value) => setState(() {
-              _zoom = value;
-              _clampOffset(side);
-            }),
-          ),
-        ]),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () async {
-            final bytes = await _crop(side);
-            if (context.mounted && bytes != null) {
-              Navigator.pop(context, bytes);
-            }
-          },
-          child: const Text('Use photo'),
-        ),
-      ],
-    );
-  }
-}
-
-class _ProfileImageCropPainter extends CustomPainter {
-  final ui.Image image;
-  final double zoom;
-  final Offset offset;
-
-  const _ProfileImageCropPainter({
-    required this.image,
-    required this.zoom,
-    required this.offset,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale =
-        math.max(size.width / image.width, size.height / image.height) * zoom;
-    final width = image.width * scale;
-    final height = image.height * scale;
-    final destination = Rect.fromLTWH(
-      (size.width - width) / 2 + offset.dx,
-      (size.height - height) / 2 + offset.dy,
-      width,
-      height,
-    );
-    canvas
-      ..save()
-      ..clipRect(Offset.zero & size)
-      ..drawImageRect(
-        image,
-        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-        destination,
-        Paint()..filterQuality = FilterQuality.medium,
-      )
-      ..restore();
-  }
-
-  @override
-  bool shouldRepaint(_ProfileImageCropPainter oldDelegate) =>
-      oldDelegate.image != image ||
-      oldDelegate.zoom != zoom ||
-      oldDelegate.offset != offset;
-}
-
-class _ProfileImageCropGuide extends CustomPainter {
-  const _ProfileImageCropGuide();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final circle = Rect.fromCircle(
-      center: size.center(Offset.zero),
-      radius: math.min(size.width, size.height) / 2 - 2,
-    );
-    final shade = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(Offset.zero & size)
-      ..addOval(circle);
-    canvas.drawPath(
-      shade,
-      Paint()..color = Colors.black.withValues(alpha: 0.42),
-    );
-    canvas.drawCircle(
-      circle.center,
-      circle.width / 2,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.95)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ProfileImageCropGuide oldDelegate) => false;
-}
-
 class MyProfilePage extends StatefulWidget {
   const MyProfilePage({super.key});
 
@@ -2654,6 +2438,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
   late final TextEditingController _bioController;
   String _dateOfBirth = '';
   Uint8List? _pendingImage;
+  String? _pendingImageExtension;
   bool _saving = false;
   bool _pickingImage = false;
   bool _allowPop = false;
@@ -2697,8 +2482,13 @@ class _MyProfilePageState extends State<MyProfilePage> {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
 
+      // The document picker returns through Android's standard activity result
+      // flow. Keeping the original bytes avoids re-encoding or stretching.
+      const allowedImageExtensions = ['jpg', 'jpeg', 'png', 'webp', 'bmp'];
+      const maxImageBytes = 10 * 1024 * 1024;
       final result = await FilePicker.platform.pickFiles(
-        type: FileType.image,
+        type: FileType.custom,
+        allowedExtensions: allowedImageExtensions,
         allowMultiple: false,
         // On Android, withData=true makes the plugin allocate a native
         // ByteArray for the entire photo before returning it to Flutter.
@@ -2707,8 +2497,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
       );
       if (!mounted || result == null || result.files.isEmpty) return;
       final file = result.files.single;
-      if (file.size > 20 * 1024 * 1024) {
-        _message('Choose an image no larger than 20 MB.');
+      if (file.size > maxImageBytes) {
+        _message('Choose an image no larger than 10 MB.');
         return;
       }
       final bytes = file.bytes ??
@@ -2718,29 +2508,24 @@ class _MyProfilePageState extends State<MyProfilePage> {
         _message('That image could not be read. Choose another file.');
         return;
       }
-      if (bytes.length > 20 * 1024 * 1024) {
-        _message('Choose an image no larger than 20 MB.');
+      if (bytes.length > maxImageBytes) {
+        _message('Choose an image no larger than 10 MB.');
         return;
       }
-      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-      late final ui.Codec decodedCodec;
-      try {
-        final descriptor = await ui.ImageDescriptor.encoded(buffer);
-        try {
-          final longestSide = math.max(descriptor.width, descriptor.height);
-          final targetSide = math.min(1600, longestSide);
-          decodedCodec = await descriptor.instantiateCodec(
-            targetWidth:
-                descriptor.width >= descriptor.height ? targetSide : null,
-            targetHeight:
-                descriptor.height > descriptor.width ? targetSide : null,
-          );
-        } finally {
-          descriptor.dispose();
-        }
-      } finally {
-        buffer.dispose();
+
+      final extension = (file.extension ?? '').toLowerCase();
+      if (!allowedImageExtensions.contains(extension)) {
+        _message('Choose a JPG, PNG, WEBP, or BMP image.');
+        return;
       }
+
+      // Decode once to confirm the selected file is a readable image. Keep
+      // the original encoded bytes for display and saving.
+      final decodedCodec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 1600,
+        targetHeight: 1600,
+      );
       late final ui.Image sourceImage;
       try {
         sourceImage = (await decodedCodec.getNextFrame()).image;
@@ -2752,19 +2537,11 @@ class _MyProfilePageState extends State<MyProfilePage> {
         _message('That image could not be decoded. Choose another file.');
         return;
       }
-      Uint8List? cropped;
-      try {
-        cropped = await showDialog<Uint8List>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => ProfileImageCropDialog(image: sourceImage),
-        );
-      } finally {
-        sourceImage.dispose();
-      }
-      if (!mounted || cropped == null) return;
+      sourceImage.dispose();
+      if (!mounted) return;
       setState(() {
-        _pendingImage = cropped;
+        _pendingImage = bytes;
+        _pendingImageExtension = extension;
       });
     } catch (_) {
       if (mounted) _message("Couldn't read that image. Choose another file.");
@@ -2811,7 +2588,10 @@ class _MyProfilePageState extends State<MyProfilePage> {
       }
 
       if (!mounted) return;
-      setState(() => _pendingImage = null);
+      setState(() {
+        _pendingImage = null;
+        _pendingImageExtension = null;
+      });
       if (previousImagePath != null) {
         try {
           final directory = await _profileImageDirectory();
@@ -2865,8 +2645,9 @@ class _MyProfilePageState extends State<MyProfilePage> {
     try {
       if (_pendingImage != null) {
         imageDirectory = await _profileImageDirectory();
-        newImagePath =
-            '${imageDirectory.path}/profile_${DateTime.now().microsecondsSinceEpoch}.png';
+        final filename =
+            'profile_${DateTime.now().microsecondsSinceEpoch}.${_pendingImageExtension ?? 'jpg'}';
+        newImagePath = '${imageDirectory.path}/$filename';
         await File(newImagePath).writeAsBytes(_pendingImage!, flush: true);
         imagePath = newImagePath;
       }
@@ -2891,6 +2672,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
       if (!mounted) return;
       setState(() {
         _pendingImage = null;
+        _pendingImageExtension = null;
       });
       _message('Profile saved.');
     } catch (_) {
