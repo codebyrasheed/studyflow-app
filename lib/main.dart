@@ -992,6 +992,79 @@ ThemeData buildTheme(Brightness b) => ThemeData(
           b == Brightness.dark ? const Color(0xFF1B1636) : Colors.white,
     );
 
+/// Applies StudyFlow's shared press-scale animation (matching the About
+/// contact buttons: 0.975 over 120 ms with `Curves.easeOut`).
+class PressScale extends StatefulWidget {
+  final Widget child;
+  final bool enabled;
+  const PressScale({super.key, required this.child, this.enabled = true});
+
+  @override
+  State<PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<PressScale> {
+  bool _pressed = false;
+  int? _activePointer;
+  Offset _downPosition = Offset.zero;
+
+  void _setPressed(bool value) {
+    if (_pressed == value || !mounted) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  void didUpdateWidget(covariant PressScale oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && _pressed) {
+      _pressed = false;
+      _activePointer = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: !widget.enabled
+          ? null
+          : (event) {
+              _activePointer = event.pointer;
+              _downPosition = event.position;
+              _setPressed(true);
+            },
+      onPointerMove: !widget.enabled
+          ? null
+          : (event) {
+              if (_activePointer == event.pointer &&
+                  (event.position - _downPosition).distance > 18.0) {
+                _activePointer = null;
+                _setPressed(false);
+              }
+            },
+      onPointerUp: (event) {
+        if (_activePointer == event.pointer) {
+          _activePointer = null;
+          _setPressed(false);
+        }
+      },
+      onPointerCancel: (event) {
+        if (_activePointer == event.pointer) {
+          _activePointer = null;
+          _setPressed(false);
+        }
+      },
+      child: AnimatedScale(
+        scale: _pressed && widget.enabled && !reduce ? 0.975 : 1,
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 ButtonStyle _motionButtonStyle() => ButtonStyle(
       animationDuration: const Duration(milliseconds: 150),
       overlayColor: WidgetStateProperty.resolveWith((states) {
@@ -1048,8 +1121,6 @@ class Glass extends StatefulWidget {
 }
 
 class _GlassState extends State<Glass> {
-  bool _down = false;
-
   @override
   Widget build(BuildContext context) {
     final d = isDark(context);
@@ -1084,25 +1155,13 @@ class _GlassState extends State<Glass> {
       ),
     );
     if (widget.onTap == null) return box;
-    return GestureDetector(
+    final tapTarget = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown:
-          widget.animatePress ? (_) => setState(() => _down = true) : null,
-      onTapUp:
-          widget.animatePress ? (_) => setState(() => _down = false) : null,
-      onTapCancel:
-          widget.animatePress ? () => setState(() => _down = false) : null,
       onTap: widget.onTap,
-      child: widget.animatePress
-          ? AnimatedScale(
-              scale: _down && !reduce ? 0.975 : 1,
-              duration:
-                  reduce ? Duration.zero : const Duration(milliseconds: 115),
-              curve: Curves.easeOutCubic,
-              child: box,
-            )
-          : box,
+      child: box,
     );
+    if (!widget.animatePress) return tapTarget;
+    return PressScale(child: tapTarget);
   }
 }
 
@@ -1346,12 +1405,16 @@ Future<bool> confirmDelete(BuildContext c, String what) async {
       title: const Text('Delete?'),
       content: Text('Delete "$what"? This cannot be undone.'),
       actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(x, false),
-            child: const Text('Cancel')),
-        TextButton(
-            onPressed: () => Navigator.pop(x, true),
-            child: const Text('Delete')),
+        PressScale(
+          child: TextButton(
+              onPressed: () => Navigator.pop(x, false),
+              child: const Text('Cancel')),
+        ),
+        PressScale(
+          child: TextButton(
+              onPressed: () => Navigator.pop(x, true),
+              child: const Text('Delete')),
+        ),
       ],
     ),
   );
@@ -1931,22 +1994,26 @@ class _TodayClassesCardState extends State<TodayClassesCard>
               if (hasMore)
                 Align(
                   alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () => setState(() => _expanded = !_expanded),
-                    child: Text(_expanded ? 'Show Less' : 'View More'),
+                  child: PressScale(
+                    child: TextButton(
+                      onPressed: () => setState(() => _expanded = !_expanded),
+                      child: Text(_expanded ? 'Show Less' : 'View More'),
+                    ),
                   ),
                 ),
               Align(
                 alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () => _openManager(context),
-                  icon: const Icon(Icons.edit_calendar_rounded, size: 15),
-                  label: const Text('Manage Classes'),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    textStyle: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700),
+                child: PressScale(
+                  child: TextButton.icon(
+                    onPressed: () => _openManager(context),
+                    icon: const Icon(Icons.edit_calendar_rounded, size: 15),
+                    label: const Text('Manage Classes'),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      textStyle: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
               ),
@@ -2365,21 +2432,23 @@ class _SettingsPageState extends State<SettingsPage> {
                                   title: 'Appearance',
                                   description: 'Light or dark mode'),
                             ),
-                            SegmentedButton<ThemeMode>(
-                              showSelectedIcon: false,
-                              segments: const [
-                                ButtonSegment(
-                                    value: ThemeMode.light,
-                                    icon: Icon(Icons.light_mode_rounded,
-                                        size: 17)),
-                                ButtonSegment(
-                                    value: ThemeMode.dark,
-                                    icon: Icon(Icons.dark_mode_rounded,
-                                        size: 17)),
-                              ],
-                              selected: {store.mode},
-                              onSelectionChanged: (value) =>
-                                  store.setMode(value.first),
+                            PressScale(
+                              child: SegmentedButton<ThemeMode>(
+                                showSelectedIcon: false,
+                                segments: const [
+                                  ButtonSegment(
+                                      value: ThemeMode.light,
+                                      icon: Icon(Icons.light_mode_rounded,
+                                          size: 17)),
+                                  ButtonSegment(
+                                      value: ThemeMode.dark,
+                                      icon: Icon(Icons.dark_mode_rounded,
+                                          size: 17)),
+                                ],
+                                selected: {store.mode},
+                                onSelectionChanged: (value) =>
+                                    store.setMode(value.first),
+                              ),
                             ),
                           ]),
                           _SettingsDivider(),
@@ -2559,13 +2628,17 @@ class _MyProfilePageState extends State<MyProfilePage> {
         content: const Text(
             'Your custom profile picture will be removed and replaced with the default avatar.'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+          PressScale(
+            child: TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Remove'),
+          PressScale(
+            child: TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Remove'),
+            ),
           ),
         ],
       ),
@@ -2697,13 +2770,17 @@ class _MyProfilePageState extends State<MyProfilePage> {
         title: const Text('Discard changes?'),
         content: const Text('Your unsaved profile changes will be lost.'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Keep editing'),
+          PressScale(
+            child: TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Keep editing'),
+            ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Discard'),
+          PressScale(
+            child: TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Discard'),
+            ),
           ),
         ],
       ),
@@ -2839,36 +2916,42 @@ class _MyProfilePageState extends State<MyProfilePage> {
                             alignment: WrapAlignment.center,
                             spacing: 8,
                             children: [
-                              OutlinedButton.icon(
-                                onPressed: _saving || _pickingImage
-                                    ? null
-                                    : _pickImage,
-                                icon: const Icon(Icons.photo_library_outlined),
-                                label: Text(
-                                  hasCustomImage
-                                      ? 'Change photo'
-                                      : 'Choose photo',
+                              PressScale(
+                                enabled: !(_saving || _pickingImage),
+                                child: OutlinedButton.icon(
+                                  onPressed: _saving || _pickingImage
+                                      ? null
+                                      : _pickImage,
+                                  icon: const Icon(Icons.photo_library_outlined),
+                                  label: Text(
+                                    hasCustomImage
+                                        ? 'Change photo'
+                                        : 'Choose photo',
+                                  ),
                                 ),
                               ),
                               if (hasCustomImage)
-                                IconButton(
-                                  tooltip: 'Remove photo',
-                                  onPressed: _saving || _pickingImage
-                                      ? null
-                                      : _removeProfilePhoto,
-                                  style: IconButton.styleFrom(
-                                    foregroundColor: const Color(0xFFE56B78),
-                                    backgroundColor: const Color(0xFFE56B78)
-                                        .withValues(alpha: 0.08),
-                                    side: BorderSide(
-                                        color: const Color(0xFFE56B78)
-                                            .withValues(alpha: 0.26)),
-                                    shape: RoundedRectangleBorder(
-                                        borderRadius:
-                                            BorderRadius.circular(13)),
+                                PressScale(
+                                  enabled: !(_saving || _pickingImage),
+                                  child: IconButton(
+                                    tooltip: 'Remove photo',
+                                    onPressed: _saving || _pickingImage
+                                        ? null
+                                        : _removeProfilePhoto,
+                                    style: IconButton.styleFrom(
+                                      foregroundColor: const Color(0xFFE56B78),
+                                      backgroundColor: const Color(0xFFE56B78)
+                                          .withValues(alpha: 0.08),
+                                      side: BorderSide(
+                                          color: const Color(0xFFE56B78)
+                                              .withValues(alpha: 0.26)),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(13)),
+                                    ),
+                                    icon:
+                                        const Icon(Icons.delete_outline_rounded),
                                   ),
-                                  icon:
-                                      const Icon(Icons.delete_outline_rounded),
                                 ),
                             ],
                           ),
@@ -2940,25 +3023,28 @@ class _MyProfilePageState extends State<MyProfilePage> {
                     const SizedBox(height: 18),
                     SizedBox(
                       height: 52,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: kAccent,
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed:
-                            _saving || !_hasChanges ? null : _saveProfile,
-                        icon: _saving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.save_rounded),
-                        label: Text(
-                          _saving ? 'Saving…' : 'Save profile',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                      child: PressScale(
+                        enabled: !(_saving || !_hasChanges),
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: kAccent,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed:
+                              _saving || !_hasChanges ? null : _saveProfile,
+                          icon: _saving
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.save_rounded),
+                          label: Text(
+                            _saving ? 'Saving…' : 'Save profile',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
                     ),
@@ -3071,8 +3157,8 @@ class _AboutPageState extends State<AboutPage>
                     const SizedBox(width: 12),
                     Image.asset('assets/studyflow_icon.png', width: 42, height: 42),
                   ]),
-                  const SizedBox(height: 14),
-                  Text('StudyFlow is an all-in-one student productivity application designed to simplify academic life. Manage assignments, exams, attendance, habits and daily schedules in one place.', style: body),
+                  const SizedBox(height: 6),
+                  Text('StudyFlow helps you track classes, tasks, exams, attendance, and habits in one place.', style: body),
                 ]),
               )),
               const SizedBox(height: 16),
@@ -3104,7 +3190,7 @@ class _AboutPageState extends State<AboutPage>
                     const SizedBox(height: 4),
                     Text('Creator & Lead Developer', textAlign: TextAlign.center, style: sans.copyWith(color: muted, fontSize: 13.5)),
                     const SizedBox(height: 12),
-                    Text("I'm the creator and lead developer of StudyFlow, passionate about building practical applications with thoughtful design and meaningful functionality.", textAlign: TextAlign.center, style: body),
+                    Text('I built StudyFlow to offer a clean, practical app that makes student life easier.', textAlign: TextAlign.center, style: body),
                   ])),
                 ]),
               )),
@@ -3352,18 +3438,20 @@ class _NotificationPermissionRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 7),
-          FilledButton.tonal(
-            style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 36),
-                padding: const EdgeInsets.symmetric(horizontal: 13)),
-            onPressed: () async {
-              if (allowed) {
-                await notifier.sendTest();
-              } else {
-                await notifier.requestPermission();
-              }
-            },
-            child: Text(allowed ? 'Test' : 'Allow'),
+          PressScale(
+            child: FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 13)),
+              onPressed: () async {
+                if (allowed) {
+                  await notifier.sendTest();
+                } else {
+                  await notifier.requestPermission();
+                }
+              },
+              child: Text(allowed ? 'Test' : 'Allow'),
+            ),
           ),
         ]),
       );
@@ -3414,65 +3502,67 @@ class HabitCompletionButton extends StatelessWidget {
             label: done
                 ? 'Mark ${habit.name} incomplete'
                 : 'Complete ${habit.name}',
-            child: Material(
-              color: Colors.transparent,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () async {
-                  final result = await store.toggleHabit(habit, today);
-                  if (!context.mounted) return;
-                  if (result == HabitToggleResult.completed) {
-                    lightHaptic();
-                  } else if (result == HabitToggleResult.partial ||
-                      result == HabitToggleResult.undone) {
-                    selectionHaptic();
-                  }
-                },
-                child: AnimatedContainer(
-                  duration: reduce
-                      ? Duration.zero
-                      : const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  width: size,
-                  height: size,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: done
-                        ? kHabit
-                        : !isDark(context)
-                            ? kAccent.withValues(alpha: 0.12)
-                            : (partial
-                                ? const Color(0xFF3A3114)
-                                : const Color(0xFF123B2A)),
-                    border: Border.all(
+            child: PressScale(
+              child: Material(
+                color: Colors.transparent,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () async {
+                    final result = await store.toggleHabit(habit, today);
+                    if (!context.mounted) return;
+                    if (result == HabitToggleResult.completed) {
+                      lightHaptic();
+                    } else if (result == HabitToggleResult.partial ||
+                        result == HabitToggleResult.undone) {
+                      selectionHaptic();
+                    }
+                  },
+                  child: AnimatedContainer(
+                    duration: reduce
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    width: size,
+                    height: size,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
                       color: done
                           ? kHabit
                           : !isDark(context)
-                              ? kAccent.withValues(alpha: 0.78)
-                              : (partial ? kPartial : const Color(0xFF3E9B68)),
-                      width: 1.4,
+                              ? kAccent.withValues(alpha: 0.12)
+                              : (partial
+                                  ? const Color(0xFF3A3114)
+                                  : const Color(0xFF123B2A)),
+                      border: Border.all(
+                        color: done
+                            ? kHabit
+                            : !isDark(context)
+                                ? kAccent.withValues(alpha: 0.78)
+                                : (partial ? kPartial : const Color(0xFF3E9B68)),
+                        width: 1.4,
+                      ),
                     ),
-                  ),
-                  child: AnimatedSwitcher(
-                    duration: reduce
-                        ? Duration.zero
-                        : const Duration(milliseconds: 160),
-                    transitionBuilder: (child, animation) => ScaleTransition(
-                      scale: animation,
-                      child: FadeTransition(opacity: animation, child: child),
+                    child: AnimatedSwitcher(
+                      duration: reduce
+                          ? Duration.zero
+                          : const Duration(milliseconds: 160),
+                      transitionBuilder: (child, animation) => ScaleTransition(
+                        scale: animation,
+                        child: FadeTransition(opacity: animation, child: child),
+                      ),
+                      child: done
+                          ? Icon(Icons.check_rounded,
+                              key: const ValueKey('done'),
+                              size: size * 0.52,
+                              color: Colors.white)
+                          : Icon(Icons.add_rounded,
+                              key: const ValueKey('add'),
+                              size: size * 0.58,
+                              color:
+                                  partial ? kPartial : const Color(0xFF8CF0B1)),
                     ),
-                    child: done
-                        ? Icon(Icons.check_rounded,
-                            key: const ValueKey('done'),
-                            size: size * 0.52,
-                            color: Colors.white)
-                        : Icon(Icons.add_rounded,
-                            key: const ValueKey('add'),
-                            size: size * 0.58,
-                            color:
-                                partial ? kPartial : const Color(0xFF8CF0B1)),
                   ),
                 ),
               ),
@@ -3642,11 +3732,13 @@ class _HabitIconPickerSheetState extends State<_HabitIconPickerSheet> {
                   style: TextStyle(
                       fontSize: 19, fontWeight: FontWeight.w800, color: on)),
             ),
-            IconButton(
-              tooltip: 'Close',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => Navigator.pop(context),
-              icon: Icon(Icons.close_rounded, color: on.withOpacity(0.72)),
+            PressScale(
+              child: IconButton(
+                tooltip: 'Close',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.pop(context),
+                icon: Icon(Icons.close_rounded, color: on.withOpacity(0.72)),
+              ),
             ),
           ]),
           const SizedBox(height: 10),
@@ -3658,10 +3750,12 @@ class _HabitIconPickerSheetState extends State<_HabitIconPickerSheet> {
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
               suffixIcon: _search.text.isEmpty
                   ? null
-                  : IconButton(
-                      tooltip: 'Clear search',
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () => setState(() => _search.clear()),
+                  : PressScale(
+                      child: IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () => setState(() => _search.clear()),
+                      ),
                     ),
             ),
           ),
@@ -4150,11 +4244,13 @@ class _HabitFormSheetState extends State<_HabitFormSheet> {
                           fontWeight: FontWeight.w800,
                           color: on)),
                 ),
-                IconButton(
-                  tooltip: 'Close',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => Navigator.pop(context),
-                  icon: Icon(Icons.close_rounded, color: on.withOpacity(0.72)),
+                PressScale(
+                  child: IconButton(
+                    tooltip: 'Close',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => Navigator.pop(context),
+                    icon: Icon(Icons.close_rounded, color: on.withOpacity(0.72)),
+                  ),
                 ),
               ]),
               const SizedBox(height: 10),
@@ -4476,9 +4572,11 @@ class _HabitFormSheetState extends State<_HabitFormSheet> {
                                               fontSize: 11.5, color: kBad),
                                         ),
                                       ),
-                                      TextButton(
-                                        onPressed: openAppSettings,
-                                        child: const Text('Settings'),
+                                      PressScale(
+                                        child: TextButton(
+                                          onPressed: openAppSettings,
+                                          child: const Text('Settings'),
+                                        ),
                                       ),
                                     ]),
                                   ),
@@ -4492,34 +4590,39 @@ class _HabitFormSheetState extends State<_HabitFormSheet> {
               if (isEdit) ...[
                 SizedBox(
                   width: double.infinity,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: kBad,
-                      side: BorderSide(color: kBad.withOpacity(0.5)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: PressScale(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: kBad,
+                        side: BorderSide(color: kBad.withOpacity(0.5)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: _delete,
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: const Text('Delete habit'),
                     ),
-                    onPressed: _delete,
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: const Text('Delete habit'),
                   ),
                 ),
                 const SizedBox(height: 8),
               ],
               SizedBox(
                 width: double.infinity,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: kAccent,
-                    disabledBackgroundColor: on.withOpacity(0.14),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                  onPressed: valid ? _save : null,
-                  child: Text(
-                    isEdit ? 'Save changes' : 'Add Habit',
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                      color: valid ? Colors.white : on.withOpacity(0.45),
+                child: PressScale(
+                  enabled: valid,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: kAccent,
+                      disabledBackgroundColor: on.withOpacity(0.14),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed: valid ? _save : null,
+                    child: Text(
+                      isEdit ? 'Save changes' : 'Add Habit',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                        color: valid ? Colors.white : on.withOpacity(0.45),
+                      ),
                     ),
                   ),
                 ),
@@ -4640,27 +4743,29 @@ class AssignmentTile extends StatelessWidget {
             ]),
           ),
           Column(mainAxisSize: MainAxisSize.min, children: [
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 240),
-                switchInCurve: Curves.easeOutBack,
-                transitionBuilder: (child, anim) => ScaleTransition(
-                  scale: anim,
-                  child: FadeTransition(opacity: anim, child: child),
+            PressScale(
+              child: IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 240),
+                  switchInCurve: Curves.easeOutBack,
+                  transitionBuilder: (child, anim) => ScaleTransition(
+                    scale: anim,
+                    child: FadeTransition(opacity: anim, child: child),
+                  ),
+                  child: Icon(
+                    a.done
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    key: ValueKey(a.done),
+                    color: a.done ? kHabit : on.withOpacity(0.5),
+                  ),
                 ),
-                child: Icon(
-                  a.done
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  key: ValueKey(a.done),
-                  color: a.done ? kHabit : on.withOpacity(0.5),
-                ),
+                onPressed: () {
+                  a.done = !a.done;
+                  store.updateAssignment(a);
+                },
               ),
-              onPressed: () {
-                a.done = !a.done;
-                store.updateAssignment(a);
-              },
             ),
           ]),
         ]),
@@ -4718,37 +4823,39 @@ Future<void> showAssignmentSheet(BuildContext context,
               Widget timePickerButton(
                       String label, String value, bool isStart) =>
                   Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => pickTime(isStart),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 48),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                      ),
-                      child: Row(children: [
-                        Expanded(
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(label,
-                                    maxLines: 1,
-                                    style: const TextStyle(fontSize: 11)),
-                                Text(
-                                  value.isEmpty
-                                      ? 'Optional'
-                                      : _formatExamTime(value),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700),
-                                ),
-                              ]),
+                    child: PressScale(
+                      child: OutlinedButton(
+                        onPressed: () => pickTime(isStart),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
                         ),
-                        const Icon(Icons.access_time_rounded, size: 16),
-                      ]),
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(label,
+                                      maxLines: 1,
+                                      style: const TextStyle(fontSize: 11)),
+                                  Text(
+                                    value.isEmpty
+                                        ? 'Optional'
+                                        : _formatExamTime(value),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                ]),
+                          ),
+                          const Icon(Icons.access_time_rounded, size: 16),
+                        ]),
+                      ),
                     ),
                   );
 
@@ -4762,23 +4869,27 @@ Future<void> showAssignmentSheet(BuildContext context,
                   ]),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: () {
-                        set(() {
-                          startTime = '';
-                          endTime = '';
-                          clearLegacyTime = true;
-                        });
-                        setDialog(() {});
-                      },
-                      child: const Text('Clear times'),
+                    child: PressScale(
+                      child: TextButton(
+                        onPressed: () {
+                          set(() {
+                            startTime = '';
+                            endTime = '';
+                            clearLegacyTime = true;
+                          });
+                          setDialog(() {});
+                        },
+                        child: const Text('Clear times'),
+                      ),
                     ),
                   ),
                 ]),
                 actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: const Text('Done'),
+                  PressScale(
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      child: const Text('Done'),
+                    ),
                   ),
                 ],
               );
@@ -4821,40 +4932,42 @@ Future<void> showAssignmentSheet(BuildContext context,
       );
       final timeInput = SizedBox(
         height: 64,
-        child: OutlinedButton(
-          key: const ValueKey('task_time_range'),
-          onPressed: editTimeRange,
-          style: OutlinedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            side: BorderSide(color: onSurf(ctx).withValues(alpha: 0.22)),
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          ),
-          child: Row(children: [
-            const Icon(Icons.access_time_rounded, size: 18),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text('Time range',
-                        maxLines: 1,
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: onSurf(ctx).withValues(alpha: 0.7))),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(timeLabel.isEmpty ? 'Optional' : timeLabel,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: const TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w700)),
-                    ),
-                  ]),
+        child: PressScale(
+          child: OutlinedButton(
+            key: const ValueKey('task_time_range'),
+            onPressed: editTimeRange,
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              side: BorderSide(color: onSurf(ctx).withValues(alpha: 0.22)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
             ),
-          ]),
+            child: Row(children: [
+              const Icon(Icons.access_time_rounded, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text('Time range',
+                          maxLines: 1,
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: onSurf(ctx).withValues(alpha: 0.7))),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(timeLabel.isEmpty ? 'Optional' : timeLabel,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w700)),
+                      ),
+                    ]),
+              ),
+            ]),
+          ),
         ),
       );
       return keyboardAwareSheet(
@@ -4887,19 +5000,21 @@ Future<void> showAssignmentSheet(BuildContext context,
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
-                    child: SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(
-                            value: 'Assignment',
-                            label: Text('Assignment'),
-                            icon: Icon(Icons.edit_note_rounded)),
-                        ButtonSegment(
-                            value: 'Exam',
-                            label: Text('Exam'),
-                            icon: Icon(Icons.school_rounded)),
-                      ],
-                      selected: {type},
-                      onSelectionChanged: (s) => set(() => type = s.first),
+                    child: PressScale(
+                      child: SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(
+                              value: 'Assignment',
+                              label: Text('Assignment'),
+                              icon: Icon(Icons.edit_note_rounded)),
+                          ButtonSegment(
+                              value: 'Exam',
+                              label: Text('Exam'),
+                              icon: Icon(Icons.school_rounded)),
+                        ],
+                        selected: {type},
+                        onSelectionChanged: (s) => set(() => type = s.first),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -4916,23 +5031,25 @@ Future<void> showAssignmentSheet(BuildContext context,
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16)),
+                    child: PressScale(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16)),
+                        ),
+                        icon: const Icon(Icons.event_rounded),
+                        label: Text(DateFormat('EEE, d MMM yyyy').format(d)),
+                        onPressed: () async {
+                          final p = await showDatePicker(
+                            context: ctx,
+                            initialDate: d,
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2100),
+                          );
+                          if (p != null) set(() => d = p);
+                        },
                       ),
-                      icon: const Icon(Icons.event_rounded),
-                      label: Text(DateFormat('EEE, d MMM yyyy').format(d)),
-                      onPressed: () async {
-                        final p = await showDatePicker(
-                          context: ctx,
-                          initialDate: d,
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2100),
-                        );
-                        if (p != null) set(() => d = p);
-                      },
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -4968,13 +5085,14 @@ Future<void> showAssignmentSheet(BuildContext context,
                   const SizedBox(height: 18),
                   SizedBox(
                     width: double.infinity,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: kAccent,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 15),
-                      ),
-                      onPressed: () {
+                    child: PressScale(
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: kAccent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 15),
+                        ),
+                        onPressed: () {
                         if (subject.text.trim().isEmpty) {
                           ScaffoldMessenger.of(ctx).showSnackBar(
                             const SnackBar(
@@ -5019,6 +5137,7 @@ Future<void> showAssignmentSheet(BuildContext context,
                       ),
                     ),
                   ),
+                ),
                 ]),
           ),
         ),
@@ -5414,23 +5533,25 @@ class _AssignmentTaskCard extends StatelessWidget {
                 ),
             ]),
           ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: completed ? 'Reset completion' : 'Mark complete',
-            icon: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              child: Icon(
-                assignment.done
-                    ? Icons.check_circle_rounded
-                    : Icons.radio_button_unchecked_rounded,
-                key: ValueKey(assignment.done),
-                color: assignment.done ? kHabit : on.withValues(alpha: 0.5),
+          PressScale(
+            child: IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: completed ? 'Reset completion' : 'Mark complete',
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: Icon(
+                  assignment.done
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  key: ValueKey(assignment.done),
+                  color: assignment.done ? kHabit : on.withValues(alpha: 0.5),
+                ),
               ),
+              onPressed: () {
+                assignment.done = !assignment.done;
+                store.updateAssignment(assignment);
+              },
             ),
-            onPressed: () {
-              assignment.done = !assignment.done;
-              store.updateAssignment(assignment);
-            },
           ),
         ]),
       ),
@@ -5508,15 +5629,16 @@ class _AssignmentSegmentedControl extends StatelessWidget {
                   button: true,
                   selected: active,
                   label: labels[i],
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(20),
-                      onTap: () {
-                        if (!active) selectionHaptic();
-                        onSelected(values[i]);
-                      },
-                      child: Center(
+                  child: PressScale(
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          if (!active) selectionHaptic();
+                          onSelected(values[i]);
+                        },
+                        child: Center(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 2),
                           child: Row(
@@ -5545,6 +5667,7 @@ class _AssignmentSegmentedControl extends StatelessWidget {
                         ),
                       ),
                     ),
+                  ),
                   ),
                 ),
               );
@@ -6207,15 +6330,17 @@ Future<void> showAttendanceSheet(BuildContext context, DateTime day) {
                       style:
                           TextStyle(fontSize: 14, color: on.withOpacity(0.7))),
                   const SizedBox(height: 18),
-                  FilledButton.tonal(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: kAccent,
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text(
-                      'Got it',
-                      style: TextStyle(fontWeight: FontWeight.w700),
+                  PressScale(
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kAccent,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text(
+                        'Got it',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ),
                 ] else ...[
@@ -6231,34 +6356,39 @@ Future<void> showAttendanceSheet(BuildContext context, DateTime day) {
                   const SizedBox(height: 18),
                   Row(children: [
                     if (current != null) ...[
-                      TextButton(
-                        onPressed: () {
-                          store.setAttendance(day, null);
-                          Navigator.pop(ctx);
-                        },
-                        child: const Text('Clear'),
+                      PressScale(
+                        child: TextButton(
+                          onPressed: () {
+                            store.setAttendance(day, null);
+                            Navigator.pop(ctx);
+                          },
+                          child: const Text('Clear'),
+                        ),
                       ),
                       const SizedBox(width: 8),
                     ],
                     Expanded(
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: kAccent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 15),
-                        ),
-                        onPressed: (choice == null || choice == current)
-                            ? null
-                            : () {
-                                store.setAttendance(day, choice);
-                                Navigator.pop(ctx);
-                              },
-                        child: const Text(
-                          'Save',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                      child: PressScale(
+                        enabled: !(choice == null || choice == current),
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: kAccent,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                          ),
+                          onPressed: (choice == null || choice == current)
+                              ? null
+                              : () {
+                                  store.setAttendance(day, choice);
+                                  Navigator.pop(ctx);
+                                },
+                          child: const Text(
+                            'Save',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),
@@ -6859,11 +6989,7 @@ class _AttendanceGradientButtonState extends State<AttendanceGradientButton> {
 
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    return AnimatedScale(
-      scale: _pressed && !reduce ? 0.97 : 1,
-      duration: reduce ? Duration.zero : const Duration(milliseconds: 110),
-      curve: Curves.easeOut,
+    return PressScale(
       child: GestureDetector(
         onTapDown: (_) => setState(() => _pressed = true),
         onTapCancel: () => setState(() => _pressed = false),
@@ -7239,9 +7365,11 @@ class _AttendancePageState extends State<AttendancePage> {
                 padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
                 child: Column(children: [
                   Row(children: [
-                    IconButton(
-                      icon: Icon(Icons.chevron_left_rounded, color: on),
-                      onPressed: () => goMonth(-1),
+                    PressScale(
+                      child: IconButton(
+                        icon: Icon(Icons.chevron_left_rounded, color: on),
+                        onPressed: () => goMonth(-1),
+                      ),
                     ),
                     Expanded(
                       child: AnimatedSwitcher(
@@ -7257,9 +7385,11 @@ class _AttendancePageState extends State<AttendancePage> {
                         ),
                       ),
                     ),
-                    IconButton(
-                      icon: Icon(Icons.chevron_right_rounded, color: on),
-                      onPressed: () => goMonth(1),
+                    PressScale(
+                      child: IconButton(
+                        icon: Icon(Icons.chevron_right_rounded, color: on),
+                        onPressed: () => goMonth(1),
+                      ),
                     ),
                   ]),
                   const SizedBox(height: 6),
@@ -8046,10 +8176,12 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                       padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
                       child: Align(
                         alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          onPressed: store.markAllRead,
-                          icon: const Icon(Icons.done_all_rounded, size: 18),
-                          label: const Text('Mark all as read'),
+                        child: PressScale(
+                          child: TextButton.icon(
+                            onPressed: store.markAllRead,
+                            icon: const Icon(Icons.done_all_rounded, size: 18),
+                            label: const Text('Mark all as read'),
+                          ),
                         ),
                       ),
                     )
@@ -8240,15 +8372,17 @@ class NotificationSettingsPage extends StatelessWidget {
                             ]),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton.tonal(
-                        onPressed: () async {
-                          if (ok) {
-                            await notifier.sendTest();
-                          } else {
-                            await notifier.requestPermission();
-                          }
-                        },
-                        child: Text(ok ? 'Test' : 'Allow'),
+                      PressScale(
+                        child: FilledButton.tonal(
+                          onPressed: () async {
+                            if (ok) {
+                              await notifier.sendTest();
+                            } else {
+                              await notifier.requestPermission();
+                            }
+                          },
+                          child: Text(ok ? 'Test' : 'Allow'),
+                        ),
                       ),
                     ]),
                   ),
@@ -8768,24 +8902,74 @@ class HabitsTodayCard extends StatelessWidget {
                               builder: (context, progress, _) {
                                 final start = firstColor ?? progressGradient.$1;
                                 final end = secondColor ?? progressGradient.$2;
-                                final glow = Color.lerp(start, end, 0.45)!;
-                                return Container(
-                                  width: constraints.maxWidth * progress,
+                                final fillWidth =
+                                    constraints.maxWidth * progress;
+                                final dark = isDark(context);
+                                final glowOpacity = progress <= 0.001
+                                    ? 0.0
+                                    : (dark ? 0.54 : 0.30) *
+                                        (0.45 + 0.55 * progress);
+                                return SizedBox(
+                                  width: fillWidth,
                                   height: 29,
-                                  key: const ValueKey('habit_progress_fill'),
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [start, end],
-                                    ),
-                                    borderRadius: BorderRadius.circular(18),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: glow.withValues(
-                                            alpha: isDark(context)
-                                                ? 0.24 * progress
-                                                : 0.14 * progress),
-                                        blurRadius: 10,
-                                        spreadRadius: 0.5,
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      if (progress > 0.001)
+                                        Positioned(
+                                          left: -2,
+                                          right: -2,
+                                          top: -2,
+                                          bottom: -2,
+                                          child: IgnorePointer(
+                                            child: ImageFiltered(
+                                              imageFilter:
+                                                  ui.ImageFilter.blur(
+                                                sigmaX: 11,
+                                                sigmaY: 9,
+                                              ),
+                                              child: DecoratedBox(
+                                                key: const ValueKey(
+                                                    'habit_progress_glow'),
+                                                decoration: BoxDecoration(
+                                                  borderRadius:
+                                                      BorderRadius.circular(18),
+                                                  gradient: LinearGradient(
+                                                    colors: [
+                                                      start.withValues(
+                                                          alpha: glowOpacity),
+                                                      end.withValues(
+                                                          alpha: glowOpacity),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      Container(
+                                        width: fillWidth,
+                                        height: 29,
+                                        key: const ValueKey(
+                                            'habit_progress_fill'),
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [start, end],
+                                          ),
+                                          borderRadius:
+                                              BorderRadius.circular(18),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: end.withValues(
+                                                  alpha: progress <= 0.001
+                                                      ? 0.0
+                                                      : (dark ? 0.24 : 0.14) *
+                                                          progress),
+                                              blurRadius: 12,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -8962,10 +9146,12 @@ class _HabitDetailPageState extends State<HabitDetailPage> {
                               fontSize: 21,
                               fontWeight: FontWeight.w800,
                               color: on))),
-                  IconButton(
-                    tooltip: 'Edit habit',
-                    onPressed: () => showHabitSheet(context, habit: habit),
-                    icon: Icon(Icons.edit_rounded, color: on.withOpacity(0.72)),
+                  PressScale(
+                    child: IconButton(
+                      tooltip: 'Edit habit',
+                      onPressed: () => showHabitSheet(context, habit: habit),
+                      icon: Icon(Icons.edit_rounded, color: on.withOpacity(0.72)),
+                    ),
                   ),
                 ]),
               ),
@@ -9008,25 +9194,29 @@ class _HabitDetailPageState extends State<HabitDetailPage> {
                     ),
                     const SizedBox(height: 8),
                     Center(
-                        child: TextButton.icon(
-                      onPressed: () => setState(() => editing = !editing),
-                      icon: Icon(
-                          editing
-                              ? Icons.check_rounded
-                              : Icons.edit_calendar_rounded,
-                          size: 18),
-                      label: Text(editing ? 'Done' : 'Edit'),
-                      style: TextButton.styleFrom(foregroundColor: kAccent),
+                        child: PressScale(
+                      child: TextButton.icon(
+                        onPressed: () => setState(() => editing = !editing),
+                        icon: Icon(
+                            editing
+                                ? Icons.check_rounded
+                                : Icons.edit_calendar_rounded,
+                            size: 18),
+                        label: Text(editing ? 'Done' : 'Edit'),
+                        style: TextButton.styleFrom(foregroundColor: kAccent),
+                      ),
                     )),
                     const SizedBox(height: 12),
                     Row(children: [
                       const Expanded(child: SectionTitle('History')),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Previous ${historyPeriod.toLowerCase()}',
-                        onPressed: () => setState(() => historyAnchor =
-                            _shiftHistory(historyAnchor, historyPeriod, -1)),
-                        icon: const Icon(Icons.chevron_left_rounded),
+                      PressScale(
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Previous ${historyPeriod.toLowerCase()}',
+                          onPressed: () => setState(() => historyAnchor =
+                              _shiftHistory(historyAnchor, historyPeriod, -1)),
+                          icon: const Icon(Icons.chevron_left_rounded),
+                        ),
                       ),
                       PopupMenuButton<String>(
                         padding: EdgeInsets.zero,
@@ -9055,12 +9245,14 @@ class _HabitDetailPageState extends State<HabitDetailPage> {
                           ]),
                         ),
                       ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Next ${historyPeriod.toLowerCase()}',
-                        onPressed: () => setState(() => historyAnchor =
-                            _shiftHistory(historyAnchor, historyPeriod, 1)),
-                        icon: const Icon(Icons.chevron_right_rounded),
+                      PressScale(
+                        child: IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'Next ${historyPeriod.toLowerCase()}',
+                          onPressed: () => setState(() => historyAnchor =
+                              _shiftHistory(historyAnchor, historyPeriod, 1)),
+                          icon: const Icon(Icons.chevron_right_rounded),
+                        ),
                       ),
                     ]),
                     AnimatedSwitcher(
@@ -9146,33 +9338,37 @@ class _HabitDetailPageState extends State<HabitDetailPage> {
             Divider(height: 1, color: on.withOpacity(0.12)),
             Row(children: [
               Expanded(
-                  child: InkWell(
-                borderRadius:
-                    const BorderRadius.only(bottomLeft: Radius.circular(24)),
-                onTap: () {
-                  store.setHabitDay(habit, date, true);
-                  Navigator.pop(dialogContext);
-                },
-                child: const SizedBox(
-                    height: 68,
-                    child: Center(
-                        child: Icon(Icons.check_rounded,
-                            color: kHabit, size: 30))),
+                  child: PressScale(
+                child: InkWell(
+                  borderRadius:
+                      const BorderRadius.only(bottomLeft: Radius.circular(24)),
+                  onTap: () {
+                    store.setHabitDay(habit, date, true);
+                    Navigator.pop(dialogContext);
+                  },
+                  child: const SizedBox(
+                      height: 68,
+                      child: Center(
+                          child: Icon(Icons.check_rounded,
+                              color: kHabit, size: 30))),
+                ),
               )),
               Container(width: 1, height: 68, color: on.withOpacity(0.12)),
               Expanded(
-                  child: InkWell(
-                borderRadius:
-                    const BorderRadius.only(bottomRight: Radius.circular(24)),
-                onTap: () {
-                  store.setHabitDay(habit, date, false);
-                  Navigator.pop(dialogContext);
-                },
-                child: SizedBox(
-                    height: 68,
-                    child: Center(
-                        child: Icon(Icons.close_rounded,
-                            color: on.withOpacity(0.55), size: 30))),
+                  child: PressScale(
+                child: InkWell(
+                  borderRadius:
+                      const BorderRadius.only(bottomRight: Radius.circular(24)),
+                  onTap: () {
+                    store.setHabitDay(habit, date, false);
+                    Navigator.pop(dialogContext);
+                  },
+                  child: SizedBox(
+                      height: 68,
+                      child: Center(
+                          child: Icon(Icons.close_rounded,
+                              color: on.withOpacity(0.55), size: 30))),
+                ),
               )),
             ]),
           ]),
@@ -9234,11 +9430,13 @@ class _HabitCalendarHeatmapState extends State<HabitCalendarHeatmap> {
       padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: 'Previous month',
-            onPressed: () => _shiftMonth(-1),
-            icon: const Icon(Icons.chevron_left_rounded),
+          PressScale(
+            child: IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Previous month',
+              onPressed: () => _shiftMonth(-1),
+              icon: const Icon(Icons.chevron_left_rounded),
+            ),
           ),
           Expanded(
             child: AnimatedSwitcher(
@@ -9259,11 +9457,13 @@ class _HabitCalendarHeatmapState extends State<HabitCalendarHeatmap> {
               ),
             ),
           ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: 'Next month',
-            onPressed: () => _shiftMonth(1),
-            icon: const Icon(Icons.chevron_right_rounded),
+          PressScale(
+            child: IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Next month',
+              onPressed: () => _shiftMonth(1),
+              icon: const Icon(Icons.chevron_right_rounded),
+            ),
           ),
         ]),
         AnimatedSize(
@@ -9811,29 +10011,34 @@ Future<void> showHabitDetails(BuildContext context, Habit h) {
                 const SizedBox(height: 18),
                 Row(children: [
                   Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        showHabitSheet(context, habit: h);
-                      },
-                      icon: const Icon(Icons.edit_rounded, size: 18),
-                      label: const Text('Edit'),
+                    child: PressScale(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          showHabitSheet(context, habit: h);
+                        },
+                        icon: const Icon(Icons.edit_rounded, size: 18),
+                        label: const Text('Edit'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: kBad,
-                        side: BorderSide(color: kBad.withOpacity(0.5)),
+                    child: PressScale(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: kBad,
+                          side: BorderSide(color: kBad.withOpacity(0.5)),
+                        ),
+                        onPressed: () async {
+                          if (await confirmAndDeleteHabit(ctx, h)) {
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          }
+                        },
+                        icon:
+                            const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const Text('Delete'),
                       ),
-                      onPressed: () async {
-                        if (await confirmAndDeleteHabit(ctx, h)) {
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        }
-                      },
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      label: const Text('Delete'),
                     ),
                   ),
                 ]),
@@ -9904,37 +10109,42 @@ Future<void> showAssignmentDetails(BuildContext context, Assignment a) {
                 const SizedBox(height: 20),
                 Row(children: [
                   Expanded(
-                    child: FilledButton.tonalIcon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: kAccent,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        showAssignmentSheet(context, a: a);
-                      },
-                      icon: const Icon(Icons.edit_rounded, size: 18),
-                      label: const Text(
-                        'Edit',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                    child: PressScale(
+                      child: FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: kAccent,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          showAssignmentSheet(context, a: a);
+                        },
+                        icon: const Icon(Icons.edit_rounded, size: 18),
+                        label: const Text(
+                          'Edit',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: kBad,
-                        side: BorderSide(color: kBad.withOpacity(0.5)),
+                    child: PressScale(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: kBad,
+                          side: BorderSide(color: kBad.withOpacity(0.5)),
+                        ),
+                        onPressed: () async {
+                          if (await confirmDelete(ctx, assignmentHeading(a))) {
+                            store.deleteAssignment(a.id);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          }
+                        },
+                        icon:
+                            const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const Text('Delete'),
                       ),
-                      onPressed: () async {
-                        if (await confirmDelete(ctx, assignmentHeading(a))) {
-                          store.deleteAssignment(a.id);
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        }
-                      },
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      label: const Text('Delete'),
                     ),
                   ),
                 ]),
@@ -10429,12 +10639,16 @@ class ClassesManagerPage extends StatelessWidget {
         content:
             Text('Delete "${schedule.name}" from your recurring schedule?'),
         actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel')),
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Delete')),
+          PressScale(
+            child: TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel')),
+          ),
+          PressScale(
+            child: TextButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Delete')),
+          ),
         ],
       ),
     );
@@ -10496,11 +10710,13 @@ class ClassesManagerPage extends StatelessWidget {
                                 color:
                                     onSurf(context).withValues(alpha: 0.65))),
                         const SizedBox(height: 12),
-                        FilledButton.icon(
-                          style: _classPrimaryButtonStyle(),
-                          onPressed: () => showClassScheduleForm(context),
-                          icon: const Icon(Icons.add_rounded),
-                          label: const Text('Add class'),
+                        PressScale(
+                          child: FilledButton.icon(
+                            style: _classPrimaryButtonStyle(),
+                            onPressed: () => showClassScheduleForm(context),
+                            icon: const Icon(Icons.add_rounded),
+                            label: const Text('Add class'),
+                          ),
                         ),
                       ]),
                     ),
@@ -10606,18 +10822,22 @@ class _ManagedClassTile extends StatelessWidget {
                     color: classPriorityColor(schedule.priority))),
           ]),
         ),
-        IconButton(
-          visualDensity: VisualDensity.compact,
-          tooltip: 'Edit class',
-          onPressed: onEdit,
-          icon: Icon(Icons.edit_outlined,
-              size: 19, color: on.withValues(alpha: 0.7)),
+        PressScale(
+          child: IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Edit class',
+            onPressed: onEdit,
+            icon: Icon(Icons.edit_outlined,
+                size: 19, color: on.withValues(alpha: 0.7)),
+          ),
         ),
-        IconButton(
-          visualDensity: VisualDensity.compact,
-          tooltip: 'Delete class',
-          onPressed: onDelete,
-          icon: const Icon(Icons.delete_outline_rounded, size: 19, color: kBad),
+        PressScale(
+          child: IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Delete class',
+            onPressed: onDelete,
+            icon: const Icon(Icons.delete_outline_rounded, size: 19, color: kBad),
+          ),
         ),
       ]),
     );
@@ -10755,12 +10975,16 @@ class _ClassScheduleFormState extends State<ClassScheduleForm> {
           content: Text(
               'This schedule overlaps with $names on at least one selected weekday. You can still save both entries.'),
           actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Review schedule')),
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Save anyway')),
+            PressScale(
+              child: TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Review schedule')),
+            ),
+            PressScale(
+              child: TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Save anyway')),
+            ),
           ],
         ),
       );
@@ -10790,10 +11014,12 @@ class _ClassScheduleFormState extends State<ClassScheduleForm> {
                   style: TextStyle(
                       fontSize: 20, fontWeight: FontWeight.w800, color: on)),
             ),
-            IconButton(
-                tooltip: 'Close',
-                onPressed: () => Navigator.pop(context),
-                icon: Icon(Icons.close_rounded, color: on)),
+            PressScale(
+              child: IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context),
+                  icon: Icon(Icons.close_rounded, color: on)),
+            ),
           ]),
           Expanded(
             child: Form(
@@ -10911,11 +11137,13 @@ class _ClassScheduleFormState extends State<ClassScheduleForm> {
                         style: TextStyle(color: kBad, fontSize: 12)),
                   ),
                 const SizedBox(height: 18),
-                FilledButton(
-                    style: _classPrimaryButtonStyle(),
-                    onPressed: _save,
-                    child:
-                        Text(existing == null ? 'Add class' : 'Save changes')),
+                PressScale(
+                  child: FilledButton(
+                      style: _classPrimaryButtonStyle(),
+                      onPressed: _save,
+                      child:
+                          Text(existing == null ? 'Add class' : 'Save changes')),
+                ),
               ]),
             ),
           ),
@@ -10933,27 +11161,30 @@ class _FormChoiceButton extends StatelessWidget {
       {required this.title, required this.value, required this.onPressed});
 
   @override
-  Widget build(BuildContext context) => OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+  Widget build(BuildContext context) => PressScale(
+        child: OutlinedButton(
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title,
+                style: TextStyle(
+                    fontSize: 10.5,
+                    color: onSurf(context).withValues(alpha: 0.62))),
+            const SizedBox(height: 3),
+            Text(value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: onSurf(context))),
+          ]),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title,
-              style: TextStyle(
-                  fontSize: 10.5,
-                  color: onSurf(context).withValues(alpha: 0.62))),
-          const SizedBox(height: 3),
-          Text(value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: onSurf(context))),
-        ]),
       );
 }
 
@@ -11227,20 +11458,22 @@ Future<void> showQuickLinkSheet(BuildContext context, {QuickLink? link}) {
                   const SizedBox(height: 20),
                   SizedBox(
                     width: double.infinity,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: kAccent,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 15),
+                    child: PressScale(
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: kAccent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 15),
+                        ),
+                        onPressed: save,
+                        child:
+                            Text(link == null ? 'Add quick link' : 'Save changes',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                )),
                       ),
-                      onPressed: save,
-                      child:
-                          Text(link == null ? 'Add quick link' : 'Save changes',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                              )),
                     ),
                   ),
                 ]),
@@ -11338,17 +11571,19 @@ class _QuickLinksPageState extends State<QuickLinksPage> {
               style: TextStyle(fontSize: 13, color: on.withOpacity(0.6)),
             ),
             const SizedBox(height: 18),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: kAccent,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () => showQuickLinkSheet(c),
-              icon: const Icon(Icons.add_rounded),
-              label: const Text(
-                'Add quick link',
-                style:
-                    TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
+            PressScale(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: kAccent,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () => showQuickLinkSheet(c),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text(
+                  'Add quick link',
+                  style:
+                      TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
+                ),
               ),
             ),
           ]),
@@ -12169,7 +12404,7 @@ class OrbPainter extends CustomPainter {
 }
 
 // ───────── shared bits ─────────
-class GradientButton extends StatefulWidget {
+class GradientButton extends StatelessWidget {
   final String label;
   final IconData icon;
   final VoidCallback onTap;
@@ -12178,28 +12413,17 @@ class GradientButton extends StatefulWidget {
       required this.label,
       required this.icon,
       required this.onTap});
-  @override
-  State<GradientButton> createState() => _GradientButtonState();
-}
 
-class _GradientButtonState extends State<GradientButton> {
-  bool _down = false;
   @override
   Widget build(BuildContext context) {
     final reduce = MediaQuery.disableAnimationsOf(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _down = true),
-      onTapUp: (_) => setState(() => _down = false),
-      onTapCancel: () => setState(() => _down = false),
-      onTap: () {
-        lightHaptic();
-        widget.onTap();
-      },
-      child: AnimatedScale(
-        scale: _down && !reduce ? 0.975 : 1,
-        duration: reduce ? Duration.zero : const Duration(milliseconds: 115),
-        curve: Curves.easeOutCubic,
+    return PressScale(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          lightHaptic();
+          onTap();
+        },
         child: Container(
           height: 58,
           width: double.infinity,
@@ -12220,12 +12444,12 @@ class _GradientButtonState extends State<GradientButton> {
               duration:
                   reduce ? Duration.zero : const Duration(milliseconds: 180),
               child: Row(
-                key: ValueKey(widget.label),
+                key: ValueKey(label),
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(widget.icon, color: Colors.white, size: 24),
+                  Icon(icon, color: Colors.white, size: 24),
                   const SizedBox(width: 8),
-                  Text(widget.label,
+                  Text(label,
                       style: const TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
@@ -12283,9 +12507,13 @@ Future<int?> askNumber(
           onSubmitted: (_) => submit(),
         ),
         actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: submit, child: const Text('Save')),
+          PressScale(
+            child: TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ),
+          PressScale(
+            child: FilledButton(onPressed: submit, child: const Text('Save')),
+          ),
         ],
       );
     }),
@@ -12378,9 +12606,13 @@ Future<int?> askDuration(
                           err != null ? kBad : onSurf(ctx).withOpacity(0.6))),
             ]),
         actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: submit, child: const Text('Save')),
+          PressScale(
+            child: TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ),
+          PressScale(
+            child: FilledButton(onPressed: submit, child: const Text('Save')),
+          ),
         ],
       );
     }),
@@ -12755,11 +12987,14 @@ class _PomoSettingsSheetState extends State<PomoSettingsSheet> {
                       if (path == null)
                         SizedBox(
                           width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: _busy ? null : _pick,
-                            icon: const Icon(Icons.library_music_rounded,
-                                size: 20),
-                            label: Text(_busy ? 'Loading...' : 'Select Sound'),
+                          child: PressScale(
+                            enabled: !_busy,
+                            child: OutlinedButton.icon(
+                              onPressed: _busy ? null : _pick,
+                              icon: const Icon(Icons.library_music_rounded,
+                                  size: 20),
+                              label: Text(_busy ? 'Loading...' : 'Select Sound'),
+                            ),
                           ),
                         )
                       else
@@ -12792,45 +13027,53 @@ class _PomoSettingsSheetState extends State<PomoSettingsSheet> {
                                 Wrap(spacing: 8, runSpacing: 8, children: [
                                   ValueListenableBuilder<bool>(
                                     valueListenable: pomoAudio.playing,
-                                    builder: (ctx, playing, _) =>
-                                        FilledButton.tonalIcon(
-                                      onPressed: exists
-                                          ? () => playing
-                                              ? pomoAudio.stop()
-                                              : pomoAudio.play(path,
-                                                  preview: true)
-                                          : null,
-                                      icon: Icon(
-                                          playing
-                                              ? Icons.stop_rounded
-                                              : Icons.play_arrow_rounded,
+                                    builder: (ctx, playing, _) => PressScale(
+                                      enabled: exists,
+                                      child: FilledButton.tonalIcon(
+                                        onPressed: exists
+                                            ? () => playing
+                                                ? pomoAudio.stop()
+                                                : pomoAudio.play(path,
+                                                    preview: true)
+                                            : null,
+                                        icon: Icon(
+                                            playing
+                                                ? Icons.stop_rounded
+                                                : Icons.play_arrow_rounded,
+                                            size: 18),
+                                        label: Text(playing ? 'Stop' : 'Preview'),
+                                      ),
+                                    ),
+                                  ),
+                                  PressScale(
+                                    enabled: !_busy,
+                                    child: OutlinedButton.icon(
+                                      onPressed: _busy ? null : _pick,
+                                      icon: const Icon(Icons.swap_horiz_rounded,
                                           size: 18),
-                                      label: Text(playing ? 'Stop' : 'Preview'),
+                                      label: Text(
+                                          _busy ? 'Loading...' : 'Replace'),
                                     ),
                                   ),
-                                  OutlinedButton.icon(
-                                    onPressed: _busy ? null : _pick,
-                                    icon: const Icon(Icons.swap_horiz_rounded,
-                                        size: 18),
-                                    label:
-                                        Text(_busy ? 'Loading...' : 'Replace'),
-                                  ),
-                                  OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: kBad,
-                                      side: BorderSide(
-                                          color: kBad.withOpacity(0.5)),
+                                  PressScale(
+                                    enabled: !_busy,
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: kBad,
+                                        side: BorderSide(
+                                            color: kBad.withOpacity(0.5)),
+                                      ),
+                                      onPressed: _busy
+                                          ? null
+                                          : () async {
+                                              await pomoAudio.stop();
+                                              await removePomoSound();
+                                            },
+                                      icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 18),
+                                      label: const Text('Remove'),
                                     ),
-                                    onPressed: _busy
-                                        ? null
-                                        : () async {
-                                            await pomoAudio.stop();
-                                            await removePomoSound();
-                                          },
-                                    icon: const Icon(
-                                        Icons.delete_outline_rounded,
-                                        size: 18),
-                                    label: const Text('Remove'),
                                   ),
                                 ]),
                               ]),
@@ -12845,10 +13088,13 @@ class _PomoSettingsSheetState extends State<PomoSettingsSheet> {
                       const SizedBox(height: 18),
                       SizedBox(
                         width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: store.resetPomoConfig,
-                          icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                          label: const Text('Reset durations to default'),
+                        child: PressScale(
+                          child: OutlinedButton.icon(
+                            onPressed: store.resetPomoConfig,
+                            icon:
+                                const Icon(Icons.restart_alt_rounded, size: 18),
+                            label: const Text('Reset durations to default'),
+                          ),
                         ),
                       ),
                     ]),
@@ -13303,32 +13549,20 @@ class PomodoroTimerPage extends StatelessWidget {
 }
 
 // ───────────────────────── assignments: FAB + settings ─────────────────────────
-class FabButton extends StatefulWidget {
+class FabButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
   const FabButton({super.key, required this.icon, required this.onTap});
-  @override
-  State<FabButton> createState() => _FabButtonState();
-}
 
-class _FabButtonState extends State<FabButton> {
-  bool _down = false;
   @override
   Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _down = true),
-      onTapUp: (_) => setState(() => _down = false),
-      onTapCancel: () => setState(() => _down = false),
-      onTap: () {
-        selectionHaptic();
-        widget.onTap();
-      },
-      child: AnimatedScale(
-        scale: _down && !reduce ? 0.93 : 1,
-        duration: reduce ? Duration.zero : const Duration(milliseconds: 115),
-        curve: Curves.easeOutCubic,
+    return PressScale(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          selectionHaptic();
+          onTap();
+        },
         child: Container(
           width: 60,
           height: 60,
@@ -13348,7 +13582,7 @@ class _FabButtonState extends State<FabButton> {
               ),
             ],
           ),
-          child: Icon(widget.icon, color: Colors.white, size: 30),
+          child: Icon(icon, color: Colors.white, size: 30),
         ),
       ),
     );
@@ -13713,43 +13947,45 @@ class HabitViewSelector extends StatelessWidget {
         label: '$current view selected. Switch to $alternative view.',
         child: Tooltip(
             message: 'Switch to $alternative view',
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                  borderRadius: BorderRadius.circular(13),
-                  onTap: () {
-                    selectionHaptic();
-                    store.setCompactHabitView(!compact);
-                  },
-                  child: AnimatedContainer(
-                    duration: reduce
-                        ? Duration.zero
-                        : const Duration(milliseconds: 170),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                        color: kAccent.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(13),
-                        border:
-                            Border.all(color: kAccent.withValues(alpha: 0.36))),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(
-                          compact
-                              ? Icons.grid_view_rounded
-                              : Icons.view_agenda_rounded,
-                          size: 18,
-                          color: kAccent),
-                      const SizedBox(width: 7),
-                      Text(current,
-                          style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: on)),
-                      const SizedBox(width: 7),
-                      Icon(Icons.swap_horiz_rounded,
-                          size: 17, color: on.withValues(alpha: 0.64)),
-                    ]),
-                  )),
+            child: PressScale(
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                    borderRadius: BorderRadius.circular(13),
+                    onTap: () {
+                      selectionHaptic();
+                      store.setCompactHabitView(!compact);
+                    },
+                    child: AnimatedContainer(
+                      duration: reduce
+                          ? Duration.zero
+                          : const Duration(milliseconds: 170),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                          color: kAccent.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                              color: kAccent.withValues(alpha: 0.36))),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(
+                            compact
+                                ? Icons.grid_view_rounded
+                                : Icons.view_agenda_rounded,
+                            size: 18,
+                            color: kAccent),
+                        const SizedBox(width: 7),
+                        Text(current,
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: on)),
+                        const SizedBox(width: 7),
+                        Icon(Icons.swap_horiz_rounded,
+                            size: 17, color: on.withValues(alpha: 0.64)),
+                      ]),
+                    )),
+              ),
             )));
   }
 }
