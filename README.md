@@ -2,6 +2,9 @@
 
 ### A simpler way to manage student life
 
+[![Download StudyFlow for Android](https://img.shields.io/badge/Download-Android%20APK-6C4FF7?logo=android&logoColor=white)](https://drive.google.com/uc?export=download&id=1E1hx_joR4vhZZa6_jlYtd1raKGyTCmgh)
+**[Download the latest APK](https://drive.google.com/uc?export=download&id=1E1hx_joR4vhZZa6_jlYtd1raKGyTCmgh)** · Hosted on Google Drive
+
 StudyFlow is an Android student productivity and academic management app built with Flutter. It brings academic planning, attendance, habits, class schedules, and focus tools together in one student-focused workspace.
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.44.8-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
